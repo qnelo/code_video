@@ -12,5 +12,10 @@ for img in "$@"; do
   disposicion+="$(( i % 3 * 640 ))_$(( i / 3 * 360 ))|"
   i=$((i + 1))
 done
-flatpak run --command=ffmpeg org.blender.Blender -loglevel error -y "${entradas[@]}" \
-  -filter_complex "${filtro}${capas}xstack=inputs=$i:layout=${disposicion%|}:fill=black" "$salida"
+if command -v ffmpeg >/dev/null 2>&1; then
+  ffmpeg -loglevel error -y "${entradas[@]}" \
+    -filter_complex "${filtro}${capas}xstack=inputs=$i:layout=${disposicion%|}:fill=black" "$salida"
+else
+  flatpak run --command=ffmpeg org.blender.Blender -loglevel error -y "${entradas[@]}" \
+    -filter_complex "${filtro}${capas}xstack=inputs=$i:layout=${disposicion%|}:fill=black" "$salida"
+fi
