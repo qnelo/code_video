@@ -1,7 +1,26 @@
 #!/usr/bin/env bash
 # Renderiza un proyecto: ./render.sh proyectos/<nombre>  ->  proyectos/<nombre>/render/video.mp4
-# Los argumentos extra llegan a escena.py en sys.argv, después de "--" (ej.: --cuadro 120).
+# Detecta el motor según el archivo de escena:
+#   - escena.py                    -> Blender 5.3 (Flatpak)
+#   - escena.ts / .js / index.html -> Motor web (Vite + Playwright + FFmpeg)
+# Los argumentos extra se reenvían al motor (ej.: --cuadro 30,90).
 set -euo pipefail
-[[ -f "${1:-}/escena.py" ]] || { echo "uso: $0 <carpeta del proyecto, con escena.py> [args]" >&2; exit 1; }
-exec flatpak run org.blender.Blender --background --factory-startup --python-exit-code 1 \
-  --python "$(realpath "$1")/escena.py" -- "${@:2}"
+
+carpeta="${1:-}"
+if [[ -z "$carpeta" || ! -d "$carpeta" ]]; then
+  echo "uso: $0 <carpeta del proyecto> [args]" >&2
+  exit 1
+fi
+
+proyecto="$(realpath "$carpeta")"
+
+if [[ -f "$proyecto/escena.py" ]]; then
+  exec flatpak run org.blender.Blender --background --factory-startup --python-exit-code 1 \
+    --python "$proyecto/escena.py" -- "${@:2}"
+elif [[ -f "$proyecto/escena.ts" || -f "$proyecto/escena.js" || -f "$proyecto/escena.mts" || -f "$proyecto/escena.mjs" || -f "$proyecto/index.html" ]]; then
+  raiz="$(dirname "$(realpath "$0")")"
+  exec bun run "$raiz/motor-web/renderizar.ts" "$proyecto" "${@:2}"
+else
+  echo "uso: $0 <carpeta del proyecto, con escena.py o escena.ts/js/index.html> [args]" >&2
+  exit 1
+fi

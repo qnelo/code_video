@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Visor — Videos por código</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #0b0f19;
+        color: #e5e7eb;
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+        overflow: hidden;
+      }
+      body.modo-preview {
+        display: grid;
+        grid-template-rows: 1fr auto;
+      }
+      #area-lienzo {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        padding: 16px;
+        min-height: 0;
+      }
+      body.modo-render #area-lienzo {
+        padding: 0;
+        display: block;
+      }
+      #escenario {
+        position: relative;
+        overflow: hidden;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+      }
+      body.modo-render #escenario {
+        box-shadow: none;
+      }
+      #escenario > canvas,
+      #escenario > svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #barra {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 16px;
+        background: #111827;
+        border-top: 1px solid #1f2937;
+        font-size: 13px;
+      }
+      body.modo-render #barra {
+        display: none;
+      }
+      #barra button {
+        background: #1f2937;
+        color: #f3f4f6;
+        border: 1px solid #374151;
+        border-radius: 6px;
+        padding: 6px 10px;
+        cursor: pointer;
+        font-size: 13px;
+      }
+      #barra button:hover {
+        background: #374151;
+      }
+      #barra input[type="range"] {
+        flex: 1;
+        accent-color: #38bdf8;
+        cursor: pointer;
+      }
+      #telemetria {
+        font-variant-numeric: tabular-nums;
+        color: #9ca3af;
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="area-lienzo">
+      <div id="escenario"></div>
+    </div>
+    <div id="barra">
+      <button id="btn-play" type="button">Pausar</button>
+      <button id="btn-prev" type="button" title="Cuadro anterior (-1)">◀</button>
+      <button id="btn-next" type="button" title="Cuadro siguiente (+1)">▶</button>
+      <input id="scrubber" type="range" min="0" max="1" step="1" value="0" />
+      <span id="telemetria"></span>
+    </div>
+    <script type="module" src="/visor.ts"></script>
+  </body>
+</html>

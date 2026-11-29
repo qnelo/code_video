@@ -1,24 +1,37 @@
-# Un interior realista a 1080p en EEVEE con la GPU integrada: 6 s por cuadro sin pelo, 17 s con pelo
+# Con pelo, el cuello de botella del render es el CPU, no la GPU: 250 hebras hijas y 2 pasos bastan
 
-**Contexto:** escena 1 completa (420 cuadros, 14 s a 30 fps) con la GPU integrada AMD Phoenix3:
-EEVEE con 64 muestras, raytracing, GI rápido, sonda de volumen horneada, volumen de polvo con sombras
-volumétricas (`volumetric_tile_size = "4"`), desenfoque de movimiento y profundidad de campo.
+**Contexto:** escena 1 (420 cuadros a 1080p) con la GPU integrada AMD Phoenix3 y 16 hilos de CPU:
+EEVEE con raytracing, GI rápido, sonda de volumen horneada, polvo volumétrico, desenfoque de movimiento
+y profundidad de campo.
+- Sin pelo tardaba 6 s por cuadro.
+- Con las dos gatas peludas, 17 s.
+- Con el living amueblado (19 recursos de Poly Haven), 61–72 s: unas 7 h solo para la escena 1.
 
-**Causa:**
-- Con las gatas como formas simples, sin pelo, el render completo tardó 42 min 29 s (6,07 s por
-  cuadro).
-- Con las dos gatas del modelo de BlendSwap tardó 1 h 58 min 44 s, y 1 h 59 min 31 s con bigotes y
-  pupilas (unos 17 s por cuadro). Cada gata lleva 1.000 hebras guía × 450 hijas, y el pelo explica
-  casi todo el aumento.
-- Un cuadro suelto con `--cuadro` tarda lo mismo, más ~1 min de arranque por llamada (cargar el
-  modelo y las texturas, generar el pelo, compilar shaders y hornear la sonda).
+**Causa:** medido cuadro a cuadro, con todas las variantes en una sola carga de la escena:
+
+| Ajuste | Cuadro general | Primer plano |
+|--------|----------------|--------------|
+| 64 muestras | 72 s | 61 s |
+| 32 muestras | 49 s | 43 s |
+| + volumen con `volumetric_tile_size = "8"` y 32 muestras | 39 s | 32 s |
+| + 250 hebras hijas por guía (antes 450) | 23 s | 21 s |
+| + `render_step = 2` (4 segmentos por hebra, antes 8) | 18 s | 17 s |
+| sin desenfoque de movimiento | 17 s | — |
+
+- El pelo de partículas se regenera en el CPU en cada cuadro, y con desenfoque de movimiento se evalúa
+  tres veces (antes, durante y después del obturador).
+- Ni bajar las hebras de 450 a 250 ni bajar los pasos de 3 a 2 se notan, ni en primer plano.
+- Un cuadro suelto con `--cuadro` paga además el armado de la escena: ~2 min solo para la escena 1, y
+  ~6 min con las escenas 2 a 6, que se animan cuadro a cuadro.
 
 **Cómo aplicarlo:**
-- Para proyectar: 80 s de corto son 2.400 cuadros, unas 11–12 h con las dos gatas en cuadro.
-  Renderiza por escenas, de noche, y deja que cada una escriba su propio MP4.
-- Para iterar, pide varios cuadros en una sola llamada (`--cuadro 60,165,390`) y no una llamada
-  por cuadro. Así se paga el arranque una sola vez (tres cuadros tardan ~1,5 min).
-- Para el pelaje o los ojos, usa `probar_gata.py` (cinco vistas en ~25 s) en vez de la escena.
-- Los renders largos se lanzan en segundo plano, guardando la salida en `render/render.log`. El
+- Antes de un render largo, mide un cuadro con variantes en una sola sesión de Blender, y no un render
+  por variante.
+- Con pelo: 250 hijas, `render_step = 2`, 32 muestras y volumen en baldosas de 8.
+- Renderiza por escena (`--escena N`, ~17 s por cuadro) y une los MP4 con `unir.sh`, sin recodificar.
+  Si una escena sale mal, se repite solo esa.
+- Para revisar encuadres y poses, usa `--rapido`: mitad de resolución, 8 muestras, 60 hebras y sin
+  desenfoque de movimiento.
+- Los renders largos se lanzan en segundo plano, guardando la salida en `render/render-N.log`. El
   avance se lee en sus líneas `Video append frame N`.
-- No lances renders de prueba mientras corre el completo: comparten la GPU y los dos se alargan.
+- Un render de prueba al mismo tiempo que el completo los alarga a los dos: comparten el CPU del pelo.

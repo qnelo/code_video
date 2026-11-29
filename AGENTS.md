@@ -1,21 +1,27 @@
 # Videos por código
 
-Videos generados con Python sobre Blender. Cada video es una carpeta en `proyectos/` con un
-`escena.py` que arma la escena, la anima y la renderiza a MP4.
+Videos generados por código con **Blender** (Python 3D en `escena.py`) o con el **motor web**
+(**Bun + Vite + Canvas 2D / SVG / Three.js + Playwright + FFmpeg** en `escena.ts` / `escena.js`).
+Cada video es una carpeta en `proyectos/` que arma la escena, la anima y la renderiza a MP4 o WebM.
 
 Este archivo es la guía del repo para personas y agentes: `agy` lo lee como `AGENTS.md` y Claude
 Code como `CLAUDE.md`, que es un enlace simbólico a este archivo. Edita solo `AGENTS.md`.
 
-## Requisito
+## Requisitos
 
-Blender 5.3 por Flatpak: `flatpak install flathub org.blender.Blender`. `render.sh` lo llama con
-`flatpak run`.
+- **Blender:** Blender 5.3 por Flatpak (`flatpak install flathub org.blender.Blender`). `render.sh` lo
+  llama con `flatpak run` cuando el proyecto tiene `escena.py`.
+- **Motor web:** `bun` (o `node`), dependencias en la raíz (`bun install`), un navegador Chromium/Chrome
+  local (Playwright) y `ffmpeg` (nativo o el incluido en el Flatpak de Blender). `render.sh` lo usa
+  automáticamente cuando el proyecto tiene `escena.ts`, `escena.js` o `index.html`.
 
 ## Crear un video
 
 1. Revisa lo aprendido en videos anteriores: `grep -rh '^# ' aprendizajes/` lista los títulos, y
    abre los que tocan lo que vas a hacer.
-2. Copia la plantilla, edita la función `escena()` y renderiza:
+2. Copia la plantilla según el motor que vayas a usar:
+
+   **Con Blender (`escena.py`):**
 
    ```sh
    cp -r plantilla proyectos/mi-video
@@ -23,26 +29,41 @@ Blender 5.3 por Flatpak: `flatpak install flathub org.blender.Blender`. `render.
    ./render.sh proyectos/mi-video                  # -> proyectos/mi-video/render/video.mp4
    ```
 
-   Itera con cuadros sueltos, que tardan segundos: revisa los PNG y renderiza el video completo
-   recién cuando estén bien. Los argumentos que siguen a la carpeta llegan a `escena.py` en
-   `sys.argv`, después de `--`. Para mirar varios cuadros juntos, haz una hoja de contacto:
-   `./hoja.sh render/hoja.png render/cuadro-30.png render/cuadro-90.png ...`.
-
    Para iterar un personaje o un objeto sin renderizar toda la escena, escribe un script de prueba
    que importe `escena.py` (no renderiza al importarse) y lo muestre solo, con cámaras
    ortográficas. Hay un ejemplo en `proyectos/las-gatas-y-el-dragon/probar_gata.py`.
+
+   **Con el motor web (`escena.ts` / `escena.js`):**
+
+   ```sh
+   cp -r plantilla-canvas proyectos/mi-video       # o plantilla-svg / plantilla-three
+   ./preview.sh proyectos/mi-video                 # vista previa en tiempo real con scrubber
+   ./render.sh proyectos/mi-video --cuadro 0,45,90 # -> render/cuadro-0.png, ...
+   ./render.sh proyectos/mi-video                  # -> proyectos/mi-video/render/video.mp4
+   ```
+
+   Itera con cuadros sueltos, que tardan segundos: revisa los PNG y renderiza el video completo
+   recién cuando estén bien. Para mirar varios cuadros juntos, haz una hoja de contacto:
+   `./hoja.sh render/hoja.png render/cuadro-30.png render/cuadro-90.png ...`.
+   Si quieres validar automáticamente la hoja o cuadros clave con IA multimodal:
+   `./validar.sh proyectos/mi-video --objetivo "Descripción visual esperada" [--proveedor auto|anthropic|gemini|agy]`.
 3. Al terminar, anota lo aprendido en `aprendizajes/mi-video/` (ver [Aprendizajes](#aprendizajes)).
 
-La plantilla funciona tal cual: es un cubo que gira con un texto, en 4 s a 1080p y 30 fps, y tarda
-~1:40 en renderizar con EEVEE en esta máquina. La duración, la resolución y los fps son constantes
-al comienzo de `escena.py`.
+La plantilla de Blender es un cubo que gira con un texto, en 4 s a 1080p y 30 fps, y tarda ~1:40
+en renderizar con EEVEE en esta máquina. Las plantillas web (`plantilla-canvas`, `plantilla-svg` y
+`plantilla-three`) corren en el navegador y usan lógica determinista basada en `(frameNumber, progress)`.
 
 ## Estructura
 
-- `plantilla/escena.py`: el punto de partida. `escena(s)` es el contenido del video, y
+- `plantilla/escena.py`: punto de partida para Blender. `escena(s)` arma la escena y
   `configurar_render(s)` define el motor y la salida a MP4.
+- `plantilla-canvas/escena.ts`: punto de partida para HTML5 Canvas 2D (`CONFIG` + `draw(ctx, frameNumber, progress)`).
+- `plantilla-svg/escena.ts`: punto de partida para SVG vectorial (`CONFIG` + `draw(svg, frameNumber, progress)`).
+- `plantilla-three/escena.ts`: punto de partida para Three.js WebGL (`CONFIG` + `setup()` + `draw()`).
+- `motor-web/`: visor Vite (`visor.html` / `visor.ts`), orquestador Playwright + FFmpeg (`renderizar.ts`),
+  preview (`preview.ts`) y validador multimodal (`validar.ts`).
 - `proyectos/<video>/`: un video. Sus recursos (audio, imágenes, `.blend`) van en la misma carpeta y
-  se cargan con rutas relativas a `AQUI`.
+  se cargan con rutas relativas (`AQUI` en Blender; `new URL("./archivo", import.meta.url)` en web).
 - `aprendizajes/<video>/`: lo aprendido haciendo ese video, un archivo por aprendizaje. La carpeta se
   llama igual que la del proyecto.
 - `render/`, dentro de cada proyecto, queda fuera de git.
@@ -90,6 +111,21 @@ Los aprendizajes de este repo viven aquí; no se copian a otras bases de notas.
   transparencia (ver `aprendizajes/las-gatas-y-el-dragon/hebras-de-un-pixel.md`).
 - `bpy.data.libraries.load` no trae las acciones de los objetos que pides: agrégalas en
   `datos.actions`.
+- En Blender 5 una acción no tiene `action.fcurves`: sus curvas están en
+  `action.layers[].strips[].channelbags[].fcurves`.
+- Un objeto importado de glTF viene con `rotation_mode = "QUATERNION"`, y `rotation_euler` no le
+  hace nada (sin error). Fija `rotation_mode = "XYZ"` antes.
+- `scene.frame_set(f)` reescribe todo lo animado con su valor en f. Si armas una pose, llamas a
+  `frame_set()` para medir otra cosa y después la retocas, el retoque cae sobre la pose de otro
+  cuadro (ver `aprendizajes/las-gatas-y-el-dragon/animar-poses-por-codigo.md`).
+- Con `ik_stretch`, los hijos del último hueso de la cadena heredan su escala: ponles
+  `bone.inherit_scale = "NONE"`.
+- Los avisos "Dependency cycle detected" del log no son inocuos: un constraint que apunta a su propio
+  hijo puede diverger y estirar la malla metros en algunos cuadros. Apágalo con `influence = 0` (ver
+  `aprendizajes/las-gatas-y-el-dragon/ciclo-de-dependencia-que-diverge.md`).
+- Animar `hide_render` con una clave en False vuelve visible lo que estaba oculto sin animación, como
+  los cortadores de los booleanos. Sáltalos (ver
+  `aprendizajes/las-gatas-y-el-dragon/clave-de-hide-render-muestra-lo-oculto.md`).
 - `pose_bone.location` está en el espacio local del hueso. Para mover un hueso a un punto, asigna
   `pose_bone.matrix` (espacio del armature).
 - Para colgar un objeto de un hueso (`parent_type = "BONE"`) sin que salte, su
@@ -101,3 +137,24 @@ Los aprendizajes de este repo viven aquí; no se copian a otras bases de notas.
   luz de relleno ilumine la niebla volumétrica.
 - Para revisar un frame sin abrir Blender:
   `flatpak run --command=ffmpeg org.blender.Blender -ss 2 -i proyectos/x/render/video.mp4 -frames:v 1 proyectos/x/render/frame.png`
+
+## Reglas del motor web (Canvas / SVG / Three.js)
+
+- **Determinismo puro:** `draw(target, frameNumber, progress)` nunca debe depender de `Date.now()`,
+  `performance.now()`, `Math.random()` sin semilla ni estado mutado acumulado entre cuadros: al
+  saltar a `--cuadro 60` directo o retroceder en el scrubber debe producir exactamente el mismo PNG.
+- **Convención de cuadro y progreso:** `frameNumber` va de `0` a `fps * segundos - 1`, y `progress`
+  va de `0` a `1` inclusive (`frameNumber / (totalFrames - 1)`).
+- **Limpia el lienzo en cada cuadro:** en Canvas 2D limpia o repinta el fondo en cada llamada a `draw()`;
+  en SVG reemplaza o actualiza los nodos (`svg.replaceChildren()`).
+- **WebGL / Three.js:** el visor crea el `WebGLRenderer` con `preserveDrawingBuffer: true` y
+  `pixelRatio = 1` para que Playwright capture exactamente `ancho × alto` píxeles sin perder el buffer.
+- **Recursos 404 rompen el render:** `renderizar.ts` falla ante respuestas HTTP >= 400 o errores de
+  consola para evitar videos con fuentes o imágenes faltantes.
+- **Canvas 2D complejo: dibuja en un lienzo de CPU.** El render corre sin GPU y Chrome rasteriza el
+  canvas acelerado con SwiftShader al capturar: segundos por cuadro. Pinta en un lienzo propio con
+  `getContext("2d", { willReadFrequently: true })` y cópialo al del visor con un `drawImage` (ver
+  `aprendizajes/loxosceles-laeta-claude/canvas-lento-en-chrome-sin-gpu.md`).
+- **Música sincronizada:** `CONFIG.audio` (ruta relativa al proyecto) se mezcla al compilar el video. Para
+  que caiga en los cortes, genera el WAV con un script que importe los planos de `escena.js` (ver
+  `aprendizajes/loxosceles-laeta-claude/musica-sincronizada-con-el-montaje.md`).
