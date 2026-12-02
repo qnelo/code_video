@@ -1,0 +1,11 @@
+# Cráneo rígido bajo `neck_stretch` y ojos salientes (sin cuencas hundidas)
+
+**Contexto:** Al animar al Dragón Chino en `proyectos/las-gatas-y-el-dragon` (Escena 2, planos `2A`, `2C` y `2D`), sus ojos se veían chicos y hundidos dentro de un hueco oscuro, a pesar de que en las pruebas estáticas del modelo (`expr_01_alerta.png`) encajaban bien. Incluso tras corregir los pesos del cráneo, en el primer plano lateral/3/4 (`2D`) los ojos seguían viéndose hundidos dentro de un cráter.
+
+**Causa:** Dos problemas independientes que se sumaban:
+1. **Fuga de peso de `neck_07` en el cráneo (`modelos/dragon/pesos.py`):** `_pesar_por_cadena(p, eje_huesos, seg, sigma=0.095)` asignaba hasta **52 % de peso de `neck_07`** a las cuencas oculares y la frente (`-2.36 < Y < -2.18`). Como el cuello usa `neck_stretch` (`1.37×`–`1.88×` al asomarse) mientras los globos oculares (`Dragon_Ojo_L/R`) son hijos rígidos de `eye.L/R -> head` (`inherit_scale = "NONE"`), `neck_07` inflaba el cráneo y desplazaba la cuenca hasta **11 cm** respecto al ojo.
+2. **Profundidad geométrica de la órbita (`modelos/dragon/anatomia.py` y `malla.py`):** El globo ocular (`X = 0.140`, `r = 0.049`, `yaw = 32°`) quedaba **3–5 cm por dentro** del relieve lateral de la ceja (`X ≈ 0.212`) y el pómulo (`X ≈ 0.220`), y el borde del párpado sobresalía `+0.34 * r` formando un embudo cóncavo alrededor del globo.
+
+**Cómo aplicarlo:**
+- **Aislar el cráneo rígido de la cadena IK del cuello (`modelos/dragon/pesos.py`):** todo vértice por delante de la articulación occipital (`p.y <= -2.12`) recibe **100 % peso de `head`** (descontando `jaw` en la mandíbula) y `0 %` de `neck_*`, con una transición suave `_suave(-1.92, -2.12, p.y)` de 20 cm centrada en `occiput` (`Y = -2.02`).
+- **Posicionar los ojos a ras/salientes del contorno craneal (`modelos/dragon/anatomia.py` y `malla.py`):** `OJO_L = {"center": Vector((0.168, -2.295, 1.662)), "radius": 0.056, "yaw_out_deg": 42.0}`, labio del párpado pegado al ecuador (`+0.16 * r` externo, `+0.04 * r` interno), 1-ring vecino elevado suavemente a reborde orbital convexo, y relieves laterales de ceja/pómulo moderados (`0.030` / `0.024`). Verificar siempre `blink = 1.0` tras cambiar `OJO_L`.

@@ -137,3 +137,25 @@ referencia reales en `referencias/` (`ref_01_muro_nueve_dragones.jpg`,
 - **Recorte turbulento del volumen (`env_turb`):** restar ruido 3D distorsionado (`Distortion =
   1.65`) a la envolvente radial del fuego y del humo nasal (`Distortion = 1.45`) rompe los bordes
   cónicos en lenguas de fuego y volutas de humo orgánicas.
+
+---
+
+## Iteración 5 → Iteración 6: Cráneo rígido bajo `neck_stretch` y ojos salientes
+
+### Problemas detectados en producción (`proyectos/las-gatas-y-el-dragon`, Escena 2)
+1. Al activar `neck_stretch` en el cuello IK (`neck_07` escalado a `1.37×`–`1.88×`), las cuencas
+   oculares heredaban hasta **52 % de peso de `neck_07`** vía `_pesar_por_cadena`, inflando el
+   cráneo y desplazando los párpados hasta **11 cm** respecto a `Dragon_Ojo_L/R` (rígidos en
+   `head` con `inherit_scale = "NONE"`).
+2. Geométricamente, `OJO_L` (`X = 0.140`, `r = 0.049`) quedaba 3–5 cm por detrás del saliente
+   lateral de la ceja (`X ≈ 0.212`) y el pómulo (`X ≈ 0.220`), generando un efecto de ojos
+   hundidos en planos laterales y 3/4.
+
+### Correcciones aplicadas
+- **Cráneo 100 % rígido (`pesos.py`):** `_suave(-1.92, -2.12, p.y)` aísla completamente cuencas,
+  cejas, cuernos y hocico en `head` (y `jaw` en mandíbula) con `0 %` fuga de `neck_*`.
+- **Ojos prominentes y reborde orbital convexo (`anatomia.py` y `malla.py`):** `OJO_L` movido a
+  `(0.168, -2.295, 1.662)`, `radius = 0.056`, `yaw_out_deg = 42°`; borde del párpado pegado al
+  ecuador (`+0.16 * r`), 1-ring vecino nivelado sin cráter y salientes laterales de ceja/pómulo
+  moderados (`0.030` / `0.024`). Parpadeo (`blink = 1.0`) verificado hermético (`min_r = 0.086 m`).
+

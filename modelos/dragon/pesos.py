@@ -173,9 +173,21 @@ def _asignar_pesos_cuerpo(cuerpo: bpy.types.Object, arm_obj: bpy.types.Object):
             if w_jaw > 0.99:
                 pesos = {"jaw": 1.0}
             else:
-                # Sigma más fino en cabeza/cola, más suave en tronco/cuello
-                sig = 0.095 if p.y < -1.95 else (0.165 if p.y < 1.55 else 0.135)
-                pesos = _pesar_por_cadena(p, eje_huesos, seg, sigma=sig)
+                # El cráneo delante del occipucio (cuencas oculares, cejas, cuernos, hocico) es
+                # hueso rígido 100 % en `head`: jamás debe heredar peso de `neck_07`, o al
+                # activarse `neck_stretch` la cuenca ocular se infla y se despega del globo ocular.
+                # Transición suave de 20 cm centrada en `occiput` (Y = -2.02: -1.92 -> -2.12).
+                t_craneo = _suave(-1.92, -2.12, p.y)
+                if t_craneo >= 0.999:
+                    pesos = {"head": 1.0}
+                else:
+                    # Sigma más fino en cabeza/cola, más suave en tronco/cuello
+                    sig = 0.095 if p.y < -1.95 else (0.165 if p.y < 1.55 else 0.135)
+                    pesos = _pesar_por_cadena(p, eje_huesos, seg, sigma=sig)
+                    if t_craneo > 0.001:
+                        for k in list(pesos.keys()):
+                            pesos[k] *= (1.0 - t_craneo)
+                        pesos["head"] = pesos.get("head", 0.0) + t_craneo
                 if w_jaw > 0.005:
                     for k in pesos:
                         pesos[k] *= (1.0 - w_jaw)

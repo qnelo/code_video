@@ -75,11 +75,11 @@ NARINA_L = {
     "radius":           0.032,
 }
 
-# Ojo izquierdo (+X): grande, expresivo y expuesto en una órbita abierta bajo la ceja ósea!
+# Ojo izquierdo (+X): grande, expresivo y saliente sobre la superficie del cráneo (sin hundirse!)
 OJO_L = {
-    "center":           Vector((0.140, -2.285, 1.655)),
-    "radius":           0.049,
-    "yaw_out_deg":      32.0,
+    "center":           Vector((0.168, -2.295, 1.662)),
+    "radius":           0.056,
+    "yaw_out_deg":      42.0,
     "pitch_deg":        -2.0,
 }
 

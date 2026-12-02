@@ -139,7 +139,10 @@ Los aprendizajes de este repo viven aquí; no se copian a otras bases de notas.
   espacial de FFmpeg `removegrain=17,nlmeans=s=9:p=7:r=11` elimina puntos blancos y grano sin borrar
   el pelaje (ver `aprendizajes/las-gatas-y-el-dragon/denoiser-sin-oidn-y-semilla-animada-cycles.md`).
 - Con `ik_stretch`, los hijos del último hueso de la cadena heredan su escala: ponles
-  `bone.inherit_scale = "NONE"`.
+  `bone.inherit_scale = "NONE"`. Además, aísla los pesos de la malla rígida hija (p. ej. cráneo y
+  cuencas oculares en `head`) para que no hereden peso del último hueso estirado (`neck_07`), o la
+  malla se inflará y despegará de ojos/dientes/cuernos (ver
+  `aprendizajes/modelo-dragon/craneo-rigido-bajo-neck-stretch-y-ojos-salientes.md`).
 - Los avisos "Dependency cycle detected" del log no son inocuos: un constraint que apunta a su propio
   hijo puede diverger y estirar la malla metros en algunos cuadros. Apágalo con `influence = 0` (ver
   `aprendizajes/las-gatas-y-el-dragon/ciclo-de-dependencia-que-diverge.md`).

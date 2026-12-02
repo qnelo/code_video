@@ -234,16 +234,16 @@ def _abrir_orbita_y_parpados(bm: bmesh.types.BMesh, layers: dict):
     dir_mira = Vector((math.sin(yaw), -math.cos(yaw), -0.04)).normalized()
 
     bm.faces.ensure_lookup_table()
-    # Seleccionar caras de la cabeza que tapan el frente del globo ocular
+    # Seleccionar caras de la cabeza que tapan el globo ocular
     caras_ojo = []
     for f in bm.faces:
         c = f.calc_center_median()
-        if c.y < -2.14 and c.x > 0.04:
+        if c.y < -2.14 and c.x > 0.06:
             rel = c - ojo_c
-            # Proyección perpendicular al eje de mirada y delante del centro del ojo
+            # Proyección perpendicular al eje de mirada (acepta caras cerca del ecuador del globo)
             proj = rel.dot(dir_mira)
             perp = (rel - dir_mira * proj).length
-            if perp < ojo_r * 1.15 and proj > -ojo_r * 0.40:
+            if perp < ojo_r * 1.10 and proj > -ojo_r * 0.70:
                 caras_ojo.append(f)
 
     if not caras_ojo:
@@ -260,7 +260,7 @@ def _abrir_orbita_y_parpados(bm: bmesh.types.BMesh, layers: dict):
             v0, v1 = e.verts[0], e.verts[1]
             if v0.co.x > 0.02 and v1.co.x > 0.02:
                 mid = (v0.co + v1.co) * 0.5
-                if (mid - ojo_c).length < ojo_r * 2.2:
+                if (mid - ojo_c).length < ojo_r * 2.4:
                     borde_edges.append(e)
 
     if len(borde_edges) < 4:
@@ -268,8 +268,9 @@ def _abrir_orbita_y_parpados(bm: bmesh.types.BMesh, layers: dict):
 
     # Ordenar el anillo del párpado
     borde_verts = list({v for e in borde_edges for v in e.verts})
+    borde_set = set(borde_verts)
 
-    # Ajustar cada vértice del borde de órbita a un contorno almendrado fiero alrededor del globo
+    # Ajustar cada vértice del borde de órbita a un contorno almendrado pegado al globo saliente
     up_ojo = Vector((0.0, 0.0, 1.0))
     lat_ojo = up_ojo.cross(dir_mira).normalized()
 
@@ -278,20 +279,44 @@ def _abrir_orbita_y_parpados(bm: bmesh.types.BMesh, layers: dict):
         u = rel.dot(lat_ojo)
         w = rel.dot(up_ojo)
         ang = math.atan2(w, u)
-        # Contorno almendrado reptiliano: algo más ancho horizontalmente, borde apretado al globo
-        r_u = ojo_r * 1.16
-        r_w = ojo_r * 1.02
+        # Contorno almendrado reptiliano pegado al ecuador del globo (domo convexo bien visible!)
+        r_u = ojo_r * 1.10
+        r_w = ojo_r * 0.99
         # Ligera inclinación fiera (comisura frontal más baja, trasera algo más alta)
-        inclin = -0.008 * math.cos(ang)
+        inclin = -0.006 * math.cos(ang)
         target = (
             ojo_c
             + lat_ojo * (r_u * math.cos(ang))
             + up_ojo * (r_w * math.sin(ang) + inclin)
-            + dir_mira * (ojo_r * 0.34)
+            + dir_mira * (ojo_r * 0.16)
         )
-        v.co = v.co.lerp(target, 0.78)
+        v.co = v.co.lerp(target, 0.90)
         # Marcar si pertenece al párpado superior (+1) o inferior (-1)
         v[layers["parpado"]] = 1.0 if math.sin(ang) >= 0.0 else -1.0
+
+    # Empujar suavemente el 1-ring vecino hacia afuera para crear un reborde orbital convexo (sin fosa/cráter!)
+    vecinos = set()
+    for v in borde_verts:
+        for e in v.link_edges:
+            ov = e.other_vert(v)
+            if ov not in borde_set and ov.co.x > 0.03:
+                vecinos.add(ov)
+    for v in vecinos:
+        rel = v.co - ojo_c
+        u = rel.dot(lat_ojo)
+        w = rel.dot(up_ojo)
+        proj = rel.dot(dir_mira)
+        ang = math.atan2(w, u)
+        rad_p = math.hypot(u, w)
+        if rad_p > 1e-5:
+            r_min = ojo_r * 1.28
+            if rad_p < r_min:
+                u *= r_min / rad_p
+                w *= r_min / rad_p
+        # Evitar hundimiento alrededor del ojo: elevar los vecinos hasta un reborde orbital limpio
+        proj_obj = max(proj, ojo_r * 0.06)
+        p_obj = ojo_c + lat_ojo * u + up_ojo * w + dir_mira * proj_obj
+        v.co = v.co.lerp(p_obj, 0.55)
 
     # Extruir el borde del párpado hacia adentro de la cuenca (2 anillos: labio del párpado + cuenca interna)
     ret1 = bmesh.ops.extrude_edge_only(bm, edges=borde_edges)
@@ -305,7 +330,7 @@ def _abrir_orbita_y_parpados(bm: bmesh.types.BMesh, layers: dict):
         dir_r = (rel - dir_mira * rel.dot(dir_mira))
         if dir_r.length > 1e-6:
             dir_r.normalize()
-        v.co = ojo_c + dir_r * (ojo_r * 1.04) + dir_mira * (ojo_r * 0.14)
+        v.co = ojo_c + dir_r * (ojo_r * 1.015) + dir_mira * (ojo_r * 0.04)
         v[layers["parpado"]] = 2.0 if (v.co.z - ojo_c.z) >= 0.0 else -2.0
 
     ret2 = bmesh.ops.extrude_edge_only(bm, edges=nuevos_e1)
@@ -315,7 +340,7 @@ def _abrir_orbita_y_parpados(bm: bmesh.types.BMesh, layers: dict):
         dir_r = (rel - dir_mira * rel.dot(dir_mira))
         if dir_r.length > 1e-6:
             dir_r.normalize()
-        v.co = ojo_c + dir_r * (ojo_r * 0.84) - dir_mira * (ojo_r * 0.45)
+        v.co = ojo_c + dir_r * (ojo_r * 0.86) - dir_mira * (ojo_r * 0.35)
         v[layers["parpado"]] = 2.0 if (v.co.z - ojo_c.z) >= 0.0 else -2.0
 
 
@@ -474,20 +499,20 @@ def _construir_eje_y_esculpir(bm: bmesh.types.BMesh, layers: dict):
 
         # 2. Rasgos escultóricos agresivos de cabeza de dragón chino (p.y < -2.00)
         if p.y < -2.00:
-            # 2a. Arcos superciliares óseos MUY marcados (cejas de dragón sobresaliendo sobre los ojos!)
+            # 2a. Arcos superciliares óseos marcados (enmarcan el ojo sin enterrarlo en una cueva)
             g_brow = _gauss(p.y, -2.285, 0.085) * _gauss(p.x, 0.130, 0.055) * _gauss(p.z, 1.735, 0.052)
             if g_brow > 0.01:
-                p.z += 0.072 * g_brow
+                p.z += 0.058 * g_brow
                 if not en_centro:
-                    p.x += 0.052 * g_brow
-                p.y -= 0.016 * g_brow
+                    p.x += 0.030 * g_brow
+                p.y -= 0.014 * g_brow
 
             # Cresta trasera de la ceja hacia el cuerno (continuidad fiera como ref_02 y ref_04)
             g_brow_bk = _gauss(p.y, -2.185, 0.075) * _gauss(p.x, 0.120, 0.050) * _gauss(p.z, 1.745, 0.050)
             if g_brow_bk > 0.01:
-                p.z += 0.048 * g_brow_bk
+                p.z += 0.044 * g_brow_bk
                 if not en_centro:
-                    p.x += 0.032 * g_brow_bk
+                    p.x += 0.024 * g_brow_bk
 
             # 2b. Valle profundo entre los arcos superciliares (frente escultural, no balón!)
             g_val = _gauss(p.y, -2.305, 0.085) * _gauss(p.x, 0.0, 0.052) * _suave(1.66, 1.75, p.z)
@@ -497,8 +522,8 @@ def _construir_eje_y_esculpir(bm: bmesh.types.BMesh, layers: dict):
             # 2c. Cresta cigomática / pómulo angular bajo el ojo
             g_cheek = _gauss(p.y, -2.235, 0.085) * _gauss(p.x, 0.175, 0.055) * _gauss(p.z, 1.565, 0.050)
             if g_cheek > 0.01 and not en_centro:
-                p.x += 0.044 * g_cheek
-                p.z -= 0.012 * g_cheek
+                p.x += 0.024 * g_cheek
+                p.z -= 0.010 * g_cheek
 
             # 2d. Ángulo mandibular fuerte y mentón prominente
             g_jaw = _gauss(p.y, -2.175, 0.075) * _gauss(p.x, 0.155, 0.058) * _gauss(p.z, 1.475, 0.055)
