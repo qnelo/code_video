@@ -33,6 +33,11 @@ Code como `CLAUDE.md`, que es un enlace simbólico a este archivo. Edita solo `A
    que importe `escena.py` (no renderiza al importarse) y lo muestre solo, con cámaras
    ortográficas. Hay un ejemplo en `proyectos/las-gatas-y-el-dragon/probar_gata.py`.
 
+   **Preferencia por defecto al generar videos en Blender:** siempre que el usuario pida generar o
+   mostrar un video/escena, renderízalo **por defecto en modo `--playblast`** (previsualización
+   rápida tipo Workbench / Matcap sin sombreado PBR pesado ni pelo), **salvo que el usuario pida
+   explícitamente "renderizado completo" o "renderizado final"**.
+
    **Con el motor web (`escena.ts` / `escena.js`):**
 
    ```sh
@@ -118,6 +123,21 @@ Los aprendizajes de este repo viven aquí; no se copian a otras bases de notas.
 - `scene.frame_set(f)` reescribe todo lo animado con su valor en f. Si armas una pose, llamas a
   `frame_set()` para medir otra cosa y después la retocas, el retoque cae sobre la pose de otro
   cuadro (ver `aprendizajes/las-gatas-y-el-dragon/animar-poses-por-codigo.md`).
+- Llamar a `arm.update_tag()` seguido de `bpy.context.view_layer.update()` sobre un objeto que ya
+  tiene F-curves reevalua sus curvas en `scene.frame_current` y sobreescribe cambios sin clave en
+  `location` / `rotation_euler`. Guarda y restaura `(location, rotation_euler)` alrededor de
+  `update_tag()` (ver `aprendizajes/las-gatas-y-el-dragon/update-tag-sobreescribe-transforms-animados.md`).
+- En `arm.data.bones[h]`, `.head` es relativo al hueso padre (no al armature); para leer posiciones
+  de reposo en espacio del armature usa siempre `bone.head_local` (ver
+  `aprendizajes/las-gatas-y-el-dragon/pisadas-bloqueadas-en-el-mundo-y-head-local.md`).
+- En Blender 5.0 headless sin `libEGL.so.1`, tanto `BLENDER_EEVEE` como `BLENDER_WORKBENCH` fallan;
+  además el compositor se apaga con `scene.render.use_compositing = False` (no `scene.use_compositing`).
+  Para playblasts rápidos en CPU usa Cycles con `max_bounces = 0` y Matcap sobre `Emission` (ver
+  `aprendizajes/las-gatas-y-el-dragon/playblast-headless-sin-libegl.md`).
+- En Cycles sin OpenImageDenoise (como Blender 5.0.1 ARM64), activa `cycles.use_animated_seed = True`
+  para que el ruido cambie entre cuadros; sobre PNGs ya renderizados con semilla fija, el filtro
+  espacial de FFmpeg `removegrain=17,nlmeans=s=9:p=7:r=11` elimina puntos blancos y grano sin borrar
+  el pelaje (ver `aprendizajes/las-gatas-y-el-dragon/denoiser-sin-oidn-y-semilla-animada-cycles.md`).
 - Con `ik_stretch`, los hijos del último hueso de la cadena heredan su escala: ponles
   `bone.inherit_scale = "NONE"`.
 - Los avisos "Dependency cycle detected" del log no son inocuos: un constraint que apunta a su propio
@@ -128,6 +148,16 @@ Los aprendizajes de este repo viven aquí; no se copian a otras bases de notas.
   `aprendizajes/las-gatas-y-el-dragon/clave-de-hide-render-muestra-lo-oculto.md`).
 - `pose_bone.location` está en el espacio local del hueso. Para mover un hueso a un punto, asigna
   `pose_bone.matrix` (espacio del armature).
+- En primeros planos con la cámara a menos de 10 cm, baja `camera.data.clip_start` (por defecto
+  0,1 m): si no, corta la geometría cercana y se ve el interior del modelo como una mancha negra.
+- Crear una capa en un BMesh (`bm.verts.layers.float.new(...)`) después de crear vértices invalida
+  las referencias `BMVert` guardadas (`ReferenceError: BMesh data of type BMVert has been removed`).
+  Crea las capas antes de construir.
+- En Blender 5.x, `mesh.attributes.new()` y `vertex_groups.add()` pueden reasignar `CustomData` e
+  invalidar referencias Python cacheadas a otros atributos (`sequence length mismatch` o lectura de
+  valores erróneos). Crea todos los atributos primero y re-obtenlos por nombre antes de
+  `foreach_set`, y copia con `foreach_get` a listas Python antes de mutar `vertex_groups` (ver
+  `aprendizajes/modelo-dragon/customdata-invalidado-por-vertex-groups-y-atributos.md`).
 - Para colgar un objeto de un hueso (`parent_type = "BONE"`) sin que salte, su
   `matrix_parent_inverse` es la inversa de la punta del hueso en reposo:
   `arm.matrix_world @ hueso.matrix_local @ Matrix.Translation((0, hueso.length, 0))`.

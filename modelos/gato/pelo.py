@@ -24,55 +24,72 @@ from .rig import _agregar_driver_prop
 def _peinado_y_largo_punto(px: float, py: float, pz: float,
                            nx: float, ny: float, nz: float,
                            largo_escala: float):
-    """Calcula dirección tangente de peinado, largo (m), elevación normal y máscara de erizado."""
+    """Calcula dirección tangente de peinado, largo (m), elevación normal y máscara de erizado.
+
+    Recibe la posición en el espacio v1 (`A.ref`). Largos de un gato de pelo corto: pelo de guarda
+    de 25-30 mm en el cuerpo (la capa interna la agrega `construir_pelaje`), gorguera, vientre y
+    "pantalones" más largos, cara y patas cortas, y cola con el mismo largo que el cuerpo.
+    """
     sx = 1.0 if px >= 0.0 else -1.0
     # Torso: flujo suave de nariz hacia cola, bajando suavemente en los flancos
     dx, dy, dz = sx * 0.10, 1.0, -0.24
-    largo = 0.0155
-    elev_n = 0.14  # pegado al cuerpo para leer bien musculatura
+    largo = 0.0240
+    elev_n = 0.24
 
-    # 1. Cara y cabeza: radiación suave desde puente nasal/trufa hacia frente y mejillas
+    # 1. Cara y cabeza: radiación desde la trufa; corto en hocico y ojos, más largo en mejillas
+    escala_local = largo_escala
     if py < -0.205 and pz > 0.255:
         rx, ry, rz = px * 0.92, py + 0.282, (pz - 0.292) * 0.85
         rn = math.sqrt(rx * rx + ry * ry + rz * rz) + 1e-6
         dx, dy, dz = rx / rn, ry / rn, rz / rn
-        # Aterciopelado muy corto en hocico/ojos (4.2-8 mm), suave en mejillas/coronilla (9-12 mm)
-        largo = max(0.0040, min(0.0125, 0.0042 + (rn - 0.012) * 0.125))
-        elev_n = 0.055
+        largo = max(0.0045, min(0.0175, 0.0045 + (rn - 0.012) * 0.19))
+        elev_n = 0.12
+        escala_local = 1.0 + (largo_escala - 1.0) * 0.35
+        # Mejillas (carrillos): mechones que redondean la cara hacia atrás y afuera
+        if abs(px) > 0.030 and pz < 0.305 and py > -0.255:
+            largo = 0.0220
+            elev_n = 0.24
+            escala_local = largo_escala
 
     # 2. Orejas: terciopelo muy corto hacia la punta
-    if pz > 0.340 and abs(px) > 0.014 and py < -0.195:
-        dx, dy, dz = sx * 0.24, -0.06, 0.96
-        largo = 0.0048
+    if pz > 0.336 and abs(px) > 0.014 and py < -0.195:
+        dx, dy, dz = sx * 0.30, -0.06, 0.95
+        largo = 0.0050
         elev_n = 0.050
+        escala_local = 1.0 + (largo_escala - 1.0) * 0.25
 
-    # 3. Patas y articulaciones: pelo corto y ceñido que fluye limpio hacia los dedos
+    # 3. Patas: corto y ceñido abajo, más largo hacia el muslo y el brazo
     elif pz < 0.165:
         dx, dy, dz = sx * 0.06, 0.20, -0.97
-        largo = max(0.0046, min(0.0135, 0.0048 + pz * 0.056))
-        elev_n = 0.075
+        largo = max(0.0055, min(0.0185, 0.0055 + pz * 0.085))
+        elev_n = 0.12
 
-    # 4. Zonas de alta flexión (hombros/axilas e ingle): pelo ligeramente más corto y ceñido
+    # 4. Axilas e ingle: algo más corto
     elif (-0.155 < py < -0.085 and pz < 0.215) or (0.055 < py < 0.135 and pz < 0.210):
-        largo = 0.0135
-        elev_n = 0.095
-
-    # 5. Collarín del pecho y vientre: un poco más suave y mullido
-    elif -0.210 < py < -0.115 and 0.140 < pz < 0.238 and abs(px) < 0.048:
         largo = 0.0190
-        elev_n = 0.15
-    elif -0.08 < py < 0.10 and 0.130 < pz < 0.165:
-        largo = 0.0175
-        elev_n = 0.14
+        elev_n = 0.20
 
-    # 6. Cola: flujo a lo largo del eje caudal, esponjoso y ahusado
-    en_cola = py > 0.155 and abs(px) < 0.036
+    # 5. Gorguera del pecho, vientre y "pantalones" (atrás del muslo)
+    elif -0.215 < py < -0.115 and 0.140 < pz < 0.245 and abs(px) < 0.050:
+        # Pecho: peinado hacia abajo y pegado (de frente no debe verse como un pompón)
+        dx, dy, dz = sx * 0.05, 0.30, -1.0
+        largo = 0.0200
+        elev_n = 0.12
+    elif -0.08 < py < 0.10 and 0.130 < pz < 0.170:
+        largo = 0.0210
+        elev_n = 0.18
+    elif py > 0.100 and 0.150 < pz < 0.235 and ny > 0.25:
+        dx, dy, dz = sx * 0.15, 0.55, -0.82
+        largo = 0.0310
+        elev_n = 0.30
+
+    # 6. Cola: a lo largo del eje caudal, mullida y de punta roma
+    en_cola = py > 0.155 and abs(px) < 0.036 and pz > 0.13  # el talón queda fuera
     if en_cola:
         dx, dy, dz = sx * 0.12, 0.96, -0.18
-        # Ahusado suave hacia la punta de la cola
         t_c = max(0.0, min(1.0, (py - 0.155) / 0.28))
-        largo = 0.0205 * (1.0 - 0.24 * t_c)
-        elev_n = 0.17
+        largo = 0.0270 * (1.0 - 0.10 * t_c)
+        elev_n = 0.42
 
     # Proyectar sobre el plano tangente de la superficie
     dot_dn = dx * nx + dy * ny + dz * nz
@@ -90,7 +107,7 @@ def _peinado_y_largo_punto(px: float, py: float, pz: float,
         eriz_lomo = math.exp(-0.5 * (px / 0.022) ** 2) * min(1.0, (pz - 0.212) / 0.040)
     mask_eriz = max(eriz_lomo, 0.95 if en_cola else 0.0)
 
-    return tx, ty, tz, largo * largo_escala, elev_n, mask_eriz
+    return tx, ty, tz, largo * escala_local, elev_n, mask_eriz
 
 
 def _crear_modificador_deformacion_pelo(hair_obj: bpy.types.Object, arm_obj: bpy.types.Object,
@@ -172,7 +189,8 @@ def _uv_layer_pelo(mesh) -> tuple[str, object]:
 
 def construir_pelaje(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Object,
                      mat_pelo: bpy.types.Material, cantidad: int = 64000,
-                     largo_pelo: float = 1.0, semilla: int = 42) -> bpy.types.Object:
+                     largo_pelo: float = 1.0, semilla: int = 42,
+                     tuerta: str | None = None) -> bpy.types.Object:
     """Genera el pelaje sedoso y fino del gato anclado sobre `UVMap_Pelo` (0 mechones flotantes)."""
     _asegurar_rest_position(cuerpo)
     rng = random.Random(semilla)
@@ -196,8 +214,10 @@ def construir_pelaje(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Obj
     acum = 0.0
 
     for tri in eval_mesh.loop_triangles:
-        if tri.material_index != 0:
+        # Piel (0) y concha de la oreja (2): en la concha van los mechones claros suaves (furnishings)
+        if tri.material_index not in (0, 2):
             continue
+        en_oreja_in = tri.material_index == 2
         v0, v1, v2 = verts[tri.vertices[0]], verts[tri.vertices[1]], verts[tri.vertices[2]]
         cross = (v1 - v0).cross(v2 - v0)
         area2 = cross.length
@@ -205,10 +225,23 @@ def construir_pelaje(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Obj
             continue
         normal = cross * (1.0 / area2)
         c = (v0 + v1 + v2) * (1.0 / 3.0)
-        if (c - ojo_l).length < ojo_rad_excl or (c - ojo_r).length < ojo_rad_excl:
+        # En ojos abiertos excluir el fondo/interior orbital; en ojo tuerto dejar pelaje en la piel
+        # exterior del párpado cerrado y excluir solo el fondo profundo de la órbita (c.y > ojo.y - 0.003)
+        d_l = c - ojo_l
+        d_r = c - ojo_r
+        if tuerta == "L":
+            if d_l.length < ojo_rad_excl * 0.95 and d_l.y > -0.003:
+                continue
+        elif d_l.length < ojo_rad_excl * 0.82:
+            continue
+        if tuerta == "R":
+            if d_r.length < ojo_rad_excl * 0.95 and d_r.y > -0.003:
+                continue
+        elif d_r.length < ojo_rad_excl * 0.82:
             continue
         if c.z < 0.004 and normal.z < -0.5:
             continue
+        c = A.ref(c)  # las regiones de densidad están en el espacio v1
 
         l0, l1, l2 = tri.loops[0], tri.loops[1], tri.loops[2]
         uv0, uv1, uv2 = uvs_loop[l0], uvs_loop[l1], uvs_loop[l2]
@@ -218,14 +251,18 @@ def construir_pelaje(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Obj
             continue
 
         peso = area2
-        # Extra densidad en cara y patas para cobertura aterciopelada con hebras finas
-        if c.y < -0.205 and c.z > 0.255:
+        # Extra densidad en cara, cuenca tuerta y patas; en interior de oreja, pelusa suave + borde difuso
+        if en_oreja_in:
+            peso *= 0.62
+        elif (tuerta == "R" and d_r.length < ojo_rad_excl + 0.007) or (tuerta == "L" and d_l.length < ojo_rad_excl + 0.007):
+            peso *= 2.40
+        elif c.y < -0.205 and c.z > 0.255:
             peso *= 1.65
         elif c.z < 0.145:
             peso *= 1.25
         acum += peso
         cdf.append(acum)
-        tris_validos.append((v0, v1, v2, normal, uv0, uv1, uv2))
+        tris_validos.append((v0, v1, v2, normal, uv0, uv1, uv2, en_oreja_in))
 
     eval_obj.to_mesh_clear()
 
@@ -235,13 +272,15 @@ def construir_pelaje(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Obj
     cpos_out = array("f")
     rnorm_out = array("f")
     emask_out = array("f")
+    franja_out = array("f")
+    aclarar_out = array("f")
 
     for _ in range(cantidad):
         u_cdf = rng.random() * acum
         idx = bisect.bisect_left(cdf, u_cdf)
         if idx >= len(tris_validos):
             idx = len(tris_validos) - 1
-        v0, v1, v2, nrm, uv0, uv1, uv2 = tris_validos[idx]
+        v0, v1, v2, nrm, uv0, uv1, uv2, en_oreja_in = tris_validos[idx]
 
         r1 = math.sqrt(rng.random())
         r2 = rng.random()
@@ -258,14 +297,51 @@ def construir_pelaje(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Obj
         uvx = w0 * uv0[0] + w1 * uv1[0] + w2 * uv2[0]
         uvy = w0 * uv0[1] + w1 * uv1[1] + w2 * uv2[1]
 
-        tx, ty, tz, largo, elev_n, mask_e = _peinado_y_largo_punto(px, py, pz, nx, ny, nz, largo_pelo)
-        largo *= rng.uniform(0.80, 1.20)
+        # Regiones, peinado y patrón (`coat_pos`) se evalúan en el espacio v1
+        q = A.ref(Vector((px, py, pz)))
+        tx, ty, tz, largo, elev_n, mask_e = _peinado_y_largo_punto(q.x, q.y, q.z, nx, ny, nz, largo_pelo)
+        ojo_c = ojo_l if px >= 0.0 else ojo_r
+        lado_tuerto = (px >= 0.0 and tuerta == "L") or (px < 0.0 and tuerta == "R")
+        d_ojo = Vector((px, py, pz)) - ojo_c
+        if d_ojo.length < A.OJO_L["radius"] + 0.005:
+            if not lado_tuerto:
+                # Párpado abierto: pelo de 3 mm peinado desde el ojo hacia afuera (no invade el globo)
+                d_ojo -= Vector((nx, ny, nz)) * d_ojo.dot(Vector((nx, ny, nz)))
+                d_ojo.normalize()
+                tx, ty, tz, largo, elev_n = d_ojo.x, d_ojo.y, d_ojo.z, 0.0030, 0.05
+            else:
+                # Cuenca tuerta cerrada: pelaje facial suave cubriendo el pliegue sin parche pelado
+                largo = max(0.0078, min(largo, 0.0110))
+                elev_n = 0.14
+        aclarar_val = 0.0
+        if en_oreja_in:
+            # Mechones sedosos de la concha: borde interno/base largos y claros, pelusa fina arriba
+            e_base = A.OREJA_REF["base"]
+            e_tip = A.OREJA_REF["tip"]
+            eb_s = Vector((math.copysign(e_base.x, q.x), e_base.y, e_base.z))
+            et_s = Vector((math.copysign(e_tip.x, q.x), e_tip.y, e_tip.z))
+            t_ear = max(0.0, min(1.0, (q - eb_s).dot(et_s - eb_s) / max((et_s - eb_s).length_squared, 1e-6)))
+            eje_e = eb_s.lerp(et_s, t_ear)
+            es_borde_int = (abs(q.x) < abs(eje_e.x) + 0.0025) or (t_ear < 0.45)
+            e_up = (A.OREJA_L["tip"] - A.OREJA_L["base"]).normalized()
+            d = e_up * (0.45 if es_borde_int else 0.85) + Vector((math.copysign(0.55 if es_borde_int else 0.15, px), -0.18, 0.0))
+            d -= Vector((nx, ny, nz)) * d.dot(Vector((nx, ny, nz)))
+            if d.length > 1e-5:
+                d.normalize()
+            if es_borde_int:
+                tx, ty, tz, largo, elev_n, mask_e = d.x, d.y, d.z, 0.0095 * (1.0 - 0.30 * t_ear), 0.16, 0.0
+                aclarar_val = 0.58
+            else:
+                tx, ty, tz, largo, elev_n, mask_e = d.x, d.y, d.z, 0.0048, 0.08, 0.0
+                aclarar_val = 0.30
+        # Capa interna: un tercio de las hebras mide la mitad (densidad en la raíz, silueta suave)
+        largo *= rng.uniform(0.45, 0.60) if rng.random() < 0.33 else rng.uniform(0.85, 1.15)
 
         sx = ny * tz - nz * ty
         sy = nz * tx - nx * tz
         sz = nx * ty - ny * tx
 
-        en_cara_p = (py < -0.205 and pz > 0.255)
+        en_cara_p = (q.y < -0.205 and q.z > 0.255)
         js = rng.gauss(0.0, 0.06 if en_cara_p else 0.10)
         jn = elev_n * rng.uniform(0.65, 1.35)
 
@@ -277,16 +353,20 @@ def construir_pelaje(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Obj
             pts.extend((qx, qy, qz))
 
         # Hebras mucho más finas y sedosas (sin aspecto de cerdas gruesas)
-        if en_cara_p:
+        if en_oreja_in:
+            rb = 0.000085
+        elif en_cara_p:
             rb = max(0.00010, min(0.00018, largo * 0.017))
-        elif pz < 0.150:
+        elif q.z < 0.150:
             rb = max(0.00013, min(0.00022, largo * 0.019))
         else:
             rb = max(0.00017, min(0.00028, largo * 0.020))
         radios.extend((rb, rb * 0.78, rb * 0.42, rb * 0.06))
 
         uvs_out.extend((uvx, uvy))
-        cpos_out.extend((px, py, pz))
+        cpos_out.extend((q.x, q.y, q.z))
+        franja_out.append(A.franja(Vector((px, py, pz))))
+        aclarar_out.append(aclarar_val)
         rnorm_out.extend((nx, ny, nz))
         emask_out.append(mask_e)
 
@@ -304,6 +384,11 @@ def construir_pelaje(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Obj
 
     attr_cpos = hc.attributes.new("coat_pos", "FLOAT_VECTOR", "CURVE")
     attr_cpos.data.foreach_set("vector", cpos_out)
+
+    attr_fr = hc.attributes.new("franja", "FLOAT", "CURVE")
+    attr_fr.data.foreach_set("value", franja_out)
+    attr_ac = hc.attributes.new("aclarar", "FLOAT", "CURVE")  # mechones claros de la oreja
+    attr_ac.data.foreach_set("value", aclarar_out)
 
     attr_rn = hc.attributes.new("rest_normal", "FLOAT_VECTOR", "CURVE")
     attr_rn.data.foreach_set("vector", rnorm_out)
@@ -340,7 +425,8 @@ def construir_bigotes(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Ob
             continue
         v0, v1, v2 = verts[tri.vertices[0]], verts[tri.vertices[1]], verts[tri.vertices[2]]
         c = (v0 + v1 + v2) * (1.0 / 3.0)
-        if c.y < -0.205 and c.z > 0.255:
+        q = A.ref(c)
+        if q.y < -0.205 and q.z > 0.255:
             l0, l1, l2 = tri.loops[0], tri.loops[1], tri.loops[2]
             uv = ((uv_data[l0].uv.x + uv_data[l1].uv.x + uv_data[l2].uv.x) / 3.0,
                   (uv_data[l0].uv.y + uv_data[l1].uv.y + uv_data[l2].uv.y) / 3.0)
@@ -367,11 +453,11 @@ def construir_bigotes(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Ob
             fz = fila / 3.0
             for col in range(4):
                 fc = col / 3.0
-                obj_p = Vector((
+                obj_p = A.cab(
                     signo * (0.0085 + 0.0070 * fc),
                     -0.2785 + 0.0065 * fc,
                     0.2815 + 0.0055 * fz,
-                ))
+                )
                 raiz, uv = proyectar_en_superficie(obj_p)
                 largo = 0.048 + 0.016 * (0.5 - abs(fz - 0.5)) + rng.uniform(-0.004, 0.005)
                 # Salida elegante: afuera, levemente atrás y con leve inclinación natural
@@ -396,11 +482,11 @@ def construir_bigotes(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Ob
         # 2. Vibrisas superciliares (cejas: 3 hebras finas y gráciles por lado)
         for k_brow in range(3):
             fb = k_brow / 2.0
-            obj_p = Vector((
+            obj_p = A.cab(
                 signo * (0.012 + 0.008 * fb),
                 -0.254 + 0.003 * fb,
                 0.323 + 0.002 * fb,
-            ))
+            )
             raiz, uv = proyectar_en_superficie(obj_p)
             largo = 0.026 + 0.008 * fb + rng.uniform(-0.002, 0.002)
             dir_out = Vector((signo * (0.50 + 0.22 * fb), -0.32, 0.76)).normalized()
@@ -416,7 +502,7 @@ def construir_bigotes(coleccion, cuerpo: bpy.types.Object, arm_obj: bpy.types.Ob
 
         # 3. Vibrisas genales (mejillas: 2 hebras muy finas)
         for k_ch in range(2):
-            obj_p = Vector((signo * 0.036, -0.242, 0.292 + 0.005 * k_ch))
+            obj_p = A.cab(signo * 0.036, -0.242, 0.292 + 0.005 * k_ch)
             raiz, uv = proyectar_en_superficie(obj_p)
             largo = 0.022 + rng.uniform(-0.002, 0.002)
             dir_out = Vector((signo * 0.82, 0.52, -0.14)).normalized()

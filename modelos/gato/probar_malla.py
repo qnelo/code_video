@@ -35,6 +35,72 @@ def mat_simple(nombre, rgba, rough=0.55):
     return m
 
 
+def _angulo_vertical(v: Vector) -> float:
+    return math.degrees(math.acos(abs(v.z) / v.length))
+
+
+def medir(cuerpo) -> list:
+    """Compara medidas en reposo con las de un gato real de ~4,5 kg y devuelve las que fallan.
+
+    Rangos: Poradowski 2024, Fleming 2020, Macpherson & Ye 1998, Prilutsky, Mutlu 2025 y la Feline
+    Grimace Scale (ver README).
+    """
+    P, H, N = A.PATA_DEL_L, A.PATA_TRAS_L, A.CUELLO_CABEZA
+    vs = [v.co for v in cuerpo.data.vertices]
+
+    def ancho(y0, y1, z0, z1=1.0):
+        return 2.0 * max(abs(v.x) for v in vs if y0 < v.y < y1 and z0 < v.z < z1)
+
+    E = A.OREJA_L
+    eje_up = (E["tip"] - E["base"]).normalized()
+    eje_lat = A.cab_dir(Vector((0.26, -0.96, 0.08))).cross(eje_up).normalized()
+    esc = sum(A.CAB_ESCALA) / 3.0
+    base_interna_x = E["base"].x - A.OREJA_ANCHO[0] * esc * abs(eje_lat.x)
+    cola = sum((b - a).length for a, b in zip(A.COLA_PUNTOS, A.COLA_PUNTOS[1:]))
+    cabeza = (N["occiput"] - N["nose_tip"]).length
+    cuello = N["occiput"] - N["neck_1"]
+    cruz = max(v.z for v in vs if abs(v.y - P["scapula_top"].y) < 0.015 and abs(v.x) < 0.03)
+    ojos_z = A.OJO_L["center"].z
+    cara = ancho(A.OJO_L["center"].y - 0.004, N["occiput"].y - 0.01, ojos_z - 0.02, ojos_z + 0.02)
+    torax = ancho(-0.09, -0.05, 0.15)
+    cadera = ancho(H["hip"].y - 0.02, H["hip"].y + 0.02, 0.18)
+
+    filas = [
+        ("escápula (mm)", (P["scapula_top"] - P["shoulder"]).length * 1000, 71, 76),
+        ("escápula vs vertical (°)", _angulo_vertical(P["scapula_top"] - P["shoulder"]), 15, 25),
+        ("húmero (mm)", (P["shoulder"] - P["elbow"]).length * 1000, 100, 105),
+        ("radio (mm)", (P["elbow"] - P["carpus"]).length * 1000, 92, 97),
+        ("metacarpo (mm)", (P["carpus"] - P["paw_ball"]).length * 1000, 33, 37),
+        ("fémur (mm)", (H["hip"] - H["knee"]).length * 1000, 103, 108),
+        ("tibia (mm)", (H["knee"] - H["hock"]).length * 1000, 112, 117),
+        ("tarso+metatarso (mm)", (H["hock"] - H["paw_ball"]).length * 1000, 70, 74),
+        ("cruz (cm)", cruz * 100, 25.0, 27.5),
+        ("nariz a base de cola (cm)", (A.COLA_PUNTOS[0].y - N["nose_tip"].y) * 100, 44, 48),
+        ("hombro a cadera (cm)", (H["hip"].y - P["shoulder"].y) * 100, 27, 31),
+        ("C7 sobre el suelo (cm)", N["neck_1"].z * 100, 19, 20.5),
+        ("cuello sobre la horizontal (°)", 90 - _angulo_vertical(cuello), 55, 75),
+        ("occipucio-trufa (cm)", cabeza * 100, 7.6, 8.8),
+        ("ojo-trufa / cabeza (%)", (A.OJO_L["center"].y - N["nose_tip"].y) / cabeza * 100, 27, 31),
+        ("ancho de cara sin pelo (cm)", cara * 100, 7.5, 9.2),
+        ("oreja: alto (cm)", (E["tip"] - E["base"]).length * 100, 4.0, 5.0),
+        ("oreja: eje vs vertical (°)", _angulo_vertical(E["tip"] - E["base"]), 20, 35),
+        ("oreja: puntas / bases internas", E["tip"].x / base_interna_x, 2.3, 3.2),
+        ("tórax: ancho (cm)", torax * 100, 9.5, 11.0),
+        ("cadera: ancho (cm)", cadera * 100, 9.0, 11.0),
+        ("tórax / cadera", torax / cadera, 0.95, 1.15),
+        ("cola (cm)", cola * 100, 28, 32),
+        ("cola: radio punta / base", A.COLA_RADIOS[-1] / A.COLA_RADIOS[1], 0.45, 1.0),
+    ]
+    fallas = []
+    print("\n--- Medidas en reposo (valor | rango real) ---")
+    for nombre, valor, lo, hi in filas:
+        ok = lo <= valor <= hi
+        print(f"{'OK   ' if ok else 'FALLA'} {nombre:32s} {valor:8.2f} | {lo}–{hi}")
+        if not ok:
+            fallas.append(nombre)
+    return fallas
+
+
 def main():
     limpiar_escena()
     s = bpy.context.scene
@@ -112,6 +178,10 @@ def main():
         s.render.filepath = os.path.join(SALIDA, f"malla_{nombre}.png")
         bpy.ops.render.render(write_still=True)
     print("Renders de malla completados.")
+    fallas = medir(cuerpo)
+    if fallas:
+        print(f"FALLAS: {len(fallas)}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

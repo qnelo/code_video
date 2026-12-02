@@ -51,6 +51,10 @@ def _marco_tangente(tangent: Vector) -> tuple[Vector, Vector, Vector]:
     return right, fwd, up
 
 
+_SECCIONES_CABEZA = {"neck_high", "skull_back", "skull_ear", "skull_cheek", "face_eye", "face_stop",
+                     "muzzle_mid", "muzzle_tip"}
+
+
 def _construir_tronco_cabeza_cola(bm: bmesh.types.BMesh, n_seg: int = 10):
     """Construye la media malla longitudinal (+X) desde la punta de la cola hasta la punta del hocico."""
     secciones = []
@@ -62,40 +66,47 @@ def _construir_tronco_cabeza_cola(bm: bmesh.types.BMesh, n_seg: int = 10):
         t_dir = (A.COLA_PUNTOS[idx - 1] - p).normalized()
         secciones.append((f"tail_{idx:02d}", p, t_dir, r, r, r * 0.96, 2.0, 2.0, 0.0, 0.0))
 
-    # Cabeza refinada: ancho bicigomático realista (~8.4 cm total -> rx ~0.041, sin aspecto inflado)
-    # y transición suave desde sienes y mejillas hacia un hocico triangular corto y mentón compacto.
+    # Tronco en coordenadas actuales: pecho casi redondo y tan ancho como la cadera (~10 cm), vientre a
+    # ~14 cm del suelo, cuello grueso y corto que se funde con la masa del hombro. La cabeza (desde
+    # neck_high) está en el espacio v1 y se lleva a la cabeza actual con A.cab().
     tronco = [
         # Grupa y cadera redondeada
-        ("rump_back",    Vector((0.0,  0.156, 0.230)), Vector((0.0, -0.96,  0.26)), 0.040, 0.034, 0.044, 2.05, 1.95,  0.00, 0.000),
-        ("rump_mid",     Vector((0.0,  0.134, 0.214)), Vector((0.0, -1.00,  0.04)), 0.057, 0.052, 0.060, 2.15, 2.00,  0.04, 0.002),
-        ("hip_center",   Vector((0.0,  0.106, 0.207)), Vector((0.0, -1.00,  0.00)), 0.060, 0.058, 0.062, 2.20, 2.00,  0.04, 0.002),
-        ("hip_front",    Vector((0.0,  0.072, 0.204)), Vector((0.0, -1.00,  0.00)), 0.054, 0.058, 0.058, 2.10, 1.90,  0.02, 0.002),
-        # Cintura / abdomen felino ágil
-        ("waist_back",   Vector((0.0,  0.036, 0.204)), Vector((0.0, -1.00,  0.00)), 0.047, 0.056, 0.055, 2.00, 1.85, -0.05, 0.002),
-        ("waist_mid",    Vector((0.0, -0.004, 0.203)), Vector((0.0, -1.00,  0.00)), 0.046, 0.055, 0.056, 2.00, 1.85, -0.05, 0.002),
-        # Caja torácica profunda
-        ("rib_back",     Vector((0.0, -0.044, 0.200)), Vector((0.0, -1.00,  0.00)), 0.050, 0.057, 0.061, 2.05, 1.80, -0.02, 0.001),
-        ("rib_mid",      Vector((0.0, -0.082, 0.199)), Vector((0.0, -1.00,  0.00)), 0.053, 0.060, 0.063, 2.10, 1.78,  0.00, 0.001),
-        # Hombros / cruz
-        ("shoulder_bk",  Vector((0.0, -0.114, 0.204)), Vector((0.0, -0.99,  0.08)), 0.054, 0.058, 0.063, 2.15, 1.80,  0.03, 0.000),
-        ("shoulder_mid", Vector((0.0, -0.142, 0.214)), Vector((0.0, -0.96,  0.26)), 0.050, 0.051, 0.057, 2.10, 1.85,  0.03, 0.000),
-        ("chest_front",  Vector((0.0, -0.165, 0.231)), Vector((0.0, -0.82,  0.57)), 0.043, 0.041, 0.044, 2.05, 1.95,  0.00, 0.000),
-        # Cuello felino elegante y estilizado
-        ("neck_low",     Vector((0.0, -0.178, 0.254)), Vector((0.0, -0.68,  0.73)), 0.037, 0.035, 0.036, 2.00, 2.00,  0.00, 0.000),
-        ("neck_mid",     Vector((0.0, -0.190, 0.278)), Vector((0.0, -0.68,  0.73)), 0.035, 0.034, 0.034, 2.00, 2.00,  0.00, 0.000),
-        ("neck_high",    Vector((0.0, -0.200, 0.300)), Vector((0.0, -0.92,  0.39)), 0.037, 0.038, 0.033, 2.05, 2.00,  0.00, 0.000),
-        # Cráneo felino estilizado (proporción natural ~8.4 cm ancho x 8.0 cm alto, NO chubby!)
-        ("skull_back",   Vector((0.0, -0.209, 0.310)), Vector((0.0, -0.99,  0.10)), 0.041, 0.042, 0.036, 2.10, 2.00,  0.02, 0.000),
-        ("skull_ear",    Vector((0.0, -0.224, 0.312)), Vector((0.0, -1.00,  0.00)), 0.042, 0.043, 0.038, 2.12, 2.00,  0.03, 0.000),
-        ("skull_cheek",  Vector((0.0, -0.240, 0.310)), Vector((0.0, -1.00, -0.02)), 0.041, 0.041, 0.037, 2.08, 1.98,  0.03, 0.000),
-        # Frente alta y elegante sobre las órbitas, estrechándose suavemente hacia el puente nasal
-        ("face_eye",     Vector((0.0, -0.254, 0.308)), Vector((0.0, -1.00, -0.05)), 0.036, 0.038, 0.033, 2.05, 1.95,  0.00, 0.000),
-        ("face_stop",    Vector((0.0, -0.265, 0.298)), Vector((0.0, -1.00, -0.06)), 0.028, 0.019, 0.025, 1.95, 1.95,  0.02, 0.000),
-        # Hocico felino estrecho y fino con almohadillas labiales proporcionadas y mentón limpio
-        ("muzzle_mid",   Vector((0.0, -0.274, 0.292)), Vector((0.0, -1.00, -0.03)), 0.021, 0.012, 0.018, 1.90, 1.95,  0.04, 0.000),
-        ("muzzle_tip",   Vector((0.0, -0.281, 0.289)), Vector((0.0, -1.00,  0.00)), 0.013, 0.009, 0.011, 1.85, 1.95,  0.02, 0.000),
+        ("rump_back",    Vector((0.0,  0.184, 0.237)), Vector((0.0, -0.96,  0.26)), 0.037, 0.030, 0.040, 2.05, 1.95,  0.00, 0.000),
+        ("rump_mid",     Vector((0.0,  0.158, 0.223)), Vector((0.0, -1.00,  0.04)), 0.047, 0.047, 0.058, 2.15, 2.00,  0.04, 0.002),
+        ("hip_center",   Vector((0.0,  0.128, 0.214)), Vector((0.0, -1.00,  0.00)), 0.048, 0.053, 0.062, 2.20, 2.00,  0.04, 0.002),
+        ("hip_front",    Vector((0.0,  0.094, 0.209)), Vector((0.0, -1.00,  0.00)), 0.050, 0.055, 0.060, 2.10, 1.90,  0.02, 0.002),
+        # Flanco y vientre (la bolsa primordial se esculpe después)
+        ("waist_back",   Vector((0.0,  0.055, 0.207)), Vector((0.0, -1.00,  0.00)), 0.047, 0.056, 0.062, 2.00, 1.85, -0.03, 0.002),
+        ("waist_mid",    Vector((0.0,  0.015, 0.205)), Vector((0.0, -1.00,  0.00)), 0.048, 0.057, 0.064, 2.00, 1.85, -0.03, 0.002),
+        # Caja torácica casi redonda, esternón a la altura de los codos
+        ("rib_back",     Vector((0.0, -0.028, 0.200)), Vector((0.0, -1.00,  0.00)), 0.051, 0.060, 0.069, 2.05, 1.80, -0.01, 0.001),
+        ("rib_mid",      Vector((0.0, -0.070, 0.197)), Vector((0.0, -1.00,  0.00)), 0.052, 0.062, 0.076, 2.10, 1.78,  0.00, 0.001),
+        # Hombros y cruz
+        ("shoulder_bk",  Vector((0.0, -0.108, 0.196)), Vector((0.0, -0.99,  0.05)), 0.053, 0.062, 0.075, 2.15, 1.80,  0.03, 0.000),
+        ("shoulder_mid", Vector((0.0, -0.142, 0.199)), Vector((0.0, -0.97,  0.22)), 0.051, 0.059, 0.068, 2.10, 1.85,  0.03, 0.000),
+        ("chest_front",  Vector((0.0, -0.170, 0.207)), Vector((0.0, -0.80,  0.60)), 0.045, 0.049, 0.052, 2.05, 1.95,  0.00, 0.000),
+        # Cuello corto y grueso
+        ("neck_low",     Vector((0.0, -0.186, 0.229)), Vector((0.0, -0.55,  0.83)), 0.041, 0.041, 0.041, 2.00, 2.00,  0.00, 0.000),
+        ("neck_mid",     Vector((0.0, -0.199, 0.253)), Vector((0.0, -0.55,  0.83)), 0.039, 0.040, 0.038, 2.00, 2.00,  0.00, 0.000),
+        # Cabeza (espacio v1): cráneo abovedado, mejillas llenas y hocico corto y romo
+        ("neck_high",    Vector((0.0, -0.200, 0.300)), Vector((0.0, -0.92,  0.39)), 0.038, 0.039, 0.034, 2.05, 2.00,  0.00, 0.000),
+        ("skull_back",   Vector((0.0, -0.209, 0.310)), Vector((0.0, -0.99,  0.10)), 0.041, 0.043, 0.036, 2.10, 2.00,  0.02, 0.000),
+        ("skull_ear",    Vector((0.0, -0.224, 0.312)), Vector((0.0, -1.00,  0.00)), 0.042, 0.045, 0.038, 2.12, 2.00,  0.03, 0.000),
+        ("skull_cheek",  Vector((0.0, -0.240, 0.310)), Vector((0.0, -1.00, -0.02)), 0.043, 0.042, 0.038, 2.08, 1.98,  0.04, 0.000),
+        ("face_eye",     Vector((0.0, -0.254, 0.308)), Vector((0.0, -1.00, -0.05)), 0.037, 0.038, 0.033, 2.05, 1.95,  0.00, 0.000),
+        ("face_stop",    Vector((0.0, -0.265, 0.298)), Vector((0.0, -1.00, -0.06)), 0.030, 0.020, 0.025, 1.95, 1.95,  0.02, 0.000),
+        ("muzzle_mid",   Vector((0.0, -0.274, 0.292)), Vector((0.0, -1.00, -0.03)), 0.025, 0.013, 0.019, 1.90, 1.95,  0.04, 0.000),
+        ("muzzle_tip",   Vector((0.0, -0.281, 0.289)), Vector((0.0, -1.00,  0.00)), 0.018, 0.010, 0.012, 1.85, 1.95,  0.02, 0.000),
     ]
     secciones.extend(tronco)
+
+    # La cabeza (desde neck_high) está escrita en el espacio v1: se lleva a la cabeza actual
+    E = A.CAB_ESCALA
+    for k, sec in enumerate(secciones):
+        if sec[0] in _SECCIONES_CABEZA:
+            nombre, c, tang, rx, rzt, rzb, et, eb, pinch, groove = sec
+            secciones[k] = (nombre, A.cab(c), A.cab_dir(tang), rx * E.x, rzt * E.z, rzb * E.z,
+                            et, eb, pinch, groove)
 
     anillos = []
     indices = {}
@@ -118,8 +129,10 @@ def _construir_tronco_cabeza_cola(bm: bmesh.types.BMesh, n_seg: int = 10):
         for i in range(n_seg):
             bm.faces.new((r0[i], r0[i + 1], r1[i + 1], r1[i]))
 
-    _cerrar_media_tapa(bm, anillos[0], A.COLA_PUNTOS[-1] + Vector((0.0, 0.007, 0.002)), invertir=True)
-    _cerrar_media_tapa(bm, anillos[-1], Vector((0.0, -0.2835, 0.2885)), invertir=False)
+    # Punta de cola roma: tapa corta en la dirección del último segmento
+    dir_punta = (A.COLA_PUNTOS[-1] - A.COLA_PUNTOS[-2]).normalized()
+    _cerrar_media_tapa(bm, anillos[0], A.COLA_PUNTOS[-1] + dir_punta * 0.006, invertir=True)
+    _cerrar_media_tapa(bm, anillos[-1], A.cab(0.0, -0.2835, 0.2885), invertir=False)
 
     return anillos, indices
 
@@ -139,6 +152,14 @@ def _cerrar_media_tapa(bm: bmesh.types.BMesh, anillo: list, punta: Vector, inver
     for i in range(0, n, 2):
         quad = (inner[i], inner[i + 1], inner[i + 2], punta_v)
         bm.faces.new(quad[::-1] if invertir else quad)
+
+
+N_SEG = 16  # vértices por media vuelta del tronco (32 por vuelta completa)
+
+
+def _i(grados: float) -> int:
+    """Índice del anillo del tronco más cercano al ángulo dado (0° = lomo, 180° = vientre)."""
+    return round(N_SEG * grados / 180.0)
 
 
 def _abrir_parche_quad(bm: bmesh.types.BMesh, anillos: list, r_start: int, r_end: int,
@@ -265,39 +286,42 @@ def _extrudir_tubo_anatomico(bm: bmesh.types.BMesh, loop_base: list, estaciones:
     return anillos
 
 
+def _marcar(bm: bmesh.types.BMesh, nombre: str, verts: set):
+    """Atributo de vértice 1/0: qué vértices son del tubo de una pata. La subdivisión lo interpola,
+    así `pesos.py` tiene una transición suave entre pata y tronco."""
+    capa = bm.verts.layers.float[nombre]
+    for v in verts:
+        v[capa] = 1.0
+
+
 def _construir_patas(bm: bmesh.types.BMesh, anillos: list, idx: dict):
     """Extruye patas delantera y trasera izquierda con inserción orgánica continua."""
-    loop_del = _abrir_parche_quad(bm, anillos, idx["shoulder_bk"], idx["chest_front"], 5, 8)
+    # La pata sale del costado bajo del pecho a la altura del codo: el húmero queda envuelto en el
+    # tronco (como en el gato real) y su masa se esculpe después (tríceps y deltoides)
+    loop_del = _abrir_parche_quad(bm, anillos, idx["rib_back"], idx["shoulder_bk"], _i(112), _i(158))
     P = A.PATA_DEL_L
     for v in loop_del:
         if v.co.x < 0.016:
             v.co.x = 0.017
 
+    # Brazo con masa de tríceps detrás, codo marcado (olécranon) y antebrazo y carpo finos
+    cod = (P["carpus"] - P["elbow"]).normalized()
+    mano = (P["paw_ball"] - P["carpus"]).normalized()
     est_del = [
-        (P["shoulder"].lerp(P["elbow"], 0.22) + Vector((0.002, 0.0, 0.002)),
-         0.025, 0.034, P["elbow"] - P["shoulder"], {"blend_prev": 0.55}),
-        (P["shoulder"].lerp(P["elbow"], 0.52) + Vector((0.001, 0.0, 0.0)),
-         0.022, 0.029, P["elbow"] - P["shoulder"], {"blend_prev": 0.15}),
-        (P["shoulder"].lerp(P["elbow"], 0.82),
-         0.0195, 0.024, P["elbow"] - P["shoulder"], {}),
-        (P["elbow"],
-         0.0180, 0.0215, (P["carpus"] - P["elbow"]).normalized(), {"back_bump": 0.0035}),
-        (P["elbow"].lerp(P["carpus"], 0.42),
-         0.0166, 0.0184, (P["carpus"] - P["elbow"]).normalized(), {}),
-        (P["elbow"].lerp(P["carpus"], 0.78),
-         0.0146, 0.0158, (P["carpus"] - P["elbow"]).normalized(), {}),
-        (P["carpus"],
-         0.0136, 0.0146, (P["paw_ball"] - P["carpus"]).normalized(), {"back_bump": 0.002}),
-        (P["carpus"].lerp(P["paw_ball"], 0.62),
-         0.0144, 0.0156, (P["paw_ball"] - P["carpus"]).normalized(), {}),
-        (P["paw_ball"] + Vector((0.0, -0.004, -0.004)),
-         0.0192, 0.0205, Vector((0.0, -0.92, -0.38)), {"z_min": 0.0}),
-        (P["paw_ball"].lerp(P["toe_tip"], 0.78) + Vector((0.0, 0.0, -0.002)),
-         0.0200, 0.0142, Vector((0.0, -0.99, -0.14)), {"z_min": 0.0}),
+        (P["elbow"] + Vector((0.002, 0.004, 0.006)), 0.0185, 0.0235, cod, {"blend_prev": 0.50, "back_bump": 0.004}),
+        (P["elbow"].lerp(P["carpus"], 0.18), 0.0158, 0.0190, cod, {"blend_prev": 0.12, "back_bump": 0.002}),
+        (P["elbow"].lerp(P["carpus"], 0.45), 0.0140, 0.0160, cod, {}),
+        (P["elbow"].lerp(P["carpus"], 0.78), 0.0115, 0.0125, cod, {}),
+        (P["carpus"], 0.0105, 0.0115, mano, {"back_bump": 0.002}),
+        (P["carpus"].lerp(P["paw_ball"], 0.62), 0.0115, 0.0125, mano, {}),
+        (P["paw_ball"] + Vector((0.0, -0.004, -0.004)), 0.0175, 0.0185, Vector((0.0, -0.92, -0.38)), {"z_min": 0.0}),
+        (P["paw_ball"].lerp(P["toe_tip"], 0.78) + Vector((0.0, 0.0, -0.002)), 0.0180, 0.0130, Vector((0.0, -0.99, -0.14)), {"z_min": 0.0}),
     ]
+    antes = set(bm.verts)
     anillos_del = _extrudir_tubo_anatomico(bm, loop_del, est_del, suavizar_base=0.08, cerrar_como_pata=True)
+    _marcar(bm, "pata_del", set(bm.verts) - antes)
 
-    loop_tras = _abrir_parche_quad(bm, anillos, idx["rump_mid"], idx["hip_front"], 5, 8)
+    loop_tras = _abrir_parche_quad(bm, anillos, idx["rump_mid"], idx["hip_front"], _i(90), _i(144))
     H = A.PATA_TRAS_L
     for v in loop_tras:
         if v.co.x < 0.016:
@@ -306,42 +330,37 @@ def _construir_patas(bm: bmesh.types.BMesh, anillos: list, idx: dict):
             v.co.y -= 0.012
             v.co.z -= 0.006
 
+    # Muslo en "muslo de pollo" (isquiotibiales atrás), pantorrilla, corvejón angosto y talón marcado
+    mus, tib = H["knee"] - H["hip"], (H["hock"] - H["knee"]).normalized()
+    met = (H["paw_ball"] - H["hock"]).normalized()
     est_tras = [
-        (H["hip"].lerp(H["knee"], 0.22) + Vector((0.003, 0.002, 0.002)),
-         0.027, 0.042, H["knee"] - H["hip"], {"front_bump": 0.006, "blend_prev": 0.55}),
-        (H["hip"].lerp(H["knee"], 0.52) + Vector((0.002, 0.0, 0.0)),
-         0.024, 0.036, H["knee"] - H["hip"], {"front_bump": 0.006, "blend_prev": 0.15}),
-        (H["hip"].lerp(H["knee"], 0.82) + Vector((0.001, 0.0, 0.0)),
-         0.0210, 0.031, H["knee"] - H["hip"], {"front_bump": 0.004}),
-        (H["knee"],
-         0.0192, 0.027, (H["hock"] - H["knee"]).normalized(), {"front_bump": 0.005}),
-        (H["knee"].lerp(H["hock"], 0.42),
-         0.0165, 0.0215, (H["hock"] - H["knee"]).normalized(), {}),
-        (H["knee"].lerp(H["hock"], 0.78),
-         0.0142, 0.0172, (H["hock"] - H["knee"]).normalized(), {"back_bump": 0.003}),
-        (H["hock"],
-         0.0138, 0.0168, (H["paw_ball"] - H["hock"]).normalized(), {"back_bump": 0.0065}),
-        (H["hock"].lerp(H["paw_ball"], 0.48),
-         0.0132, 0.0148, (H["paw_ball"] - H["hock"]).normalized(), {}),
-        (H["hock"].lerp(H["paw_ball"], 0.82),
-         0.0140, 0.0155, (H["paw_ball"] - H["hock"]).normalized(), {}),
-        (H["paw_ball"] + Vector((0.0, -0.006, -0.003)),
-         0.0182, 0.0188, Vector((0.0, -0.90, -0.42)), {"z_min": 0.0}),
-        (H["paw_ball"].lerp(H["toe_tip"], 0.76) + Vector((0.0, 0.0, -0.001)),
-         0.0188, 0.0130, Vector((0.0, -0.98, -0.18)), {"z_min": 0.0}),
+        (H["hip"].lerp(H["knee"], 0.22) + Vector((0.004, 0.004, 0.002)), 0.032, 0.050, mus, {"front_bump": 0.004, "blend_prev": 0.55, "back_bump": 0.006}),
+        (H["hip"].lerp(H["knee"], 0.52) + Vector((0.003, 0.003, 0.0)), 0.029, 0.044, mus, {"front_bump": 0.004, "blend_prev": 0.15, "back_bump": 0.006}),
+        (H["hip"].lerp(H["knee"], 0.82) + Vector((0.001, 0.0, 0.0)), 0.022, 0.031, mus, {"front_bump": 0.003}),
+        (H["knee"], 0.0170, 0.0235, tib, {"front_bump": 0.004}),
+        (H["knee"].lerp(H["hock"], 0.30), 0.0150, 0.0200, tib, {"back_bump": 0.004}),
+        (H["knee"].lerp(H["hock"], 0.65), 0.0112, 0.0140, tib, {}),
+        (H["hock"], 0.0095, 0.0125, met, {"back_bump": 0.007}),
+        (H["hock"].lerp(H["paw_ball"], 0.48), 0.0090, 0.0105, met, {}),
+        (H["hock"].lerp(H["paw_ball"], 0.82), 0.0100, 0.0115, met, {}),
+        (H["paw_ball"] + Vector((0.0, -0.006, -0.003)), 0.0170, 0.0180, Vector((0.0, -0.90, -0.42)), {"z_min": 0.0}),
+        (H["paw_ball"].lerp(H["toe_tip"], 0.76) + Vector((0.0, 0.0, -0.001)), 0.0175, 0.0125, Vector((0.0, -0.98, -0.18)), {"z_min": 0.0}),
     ]
+    antes = set(bm.verts)
     anillos_tras = _extrudir_tubo_anatomico(bm, loop_tras, est_tras, suavizar_base=0.14, cerrar_como_pata=True)
+    _marcar(bm, "pata_tras", set(bm.verts) - antes)
 
     return anillos_del, anillos_tras
 
 
 def _construir_oreja(bm: bmesh.types.BMesh, anillos: list, idx: dict):
     """Extruye la oreja izquierda triangular proporcionada al cráneo estilizado, con concha cóncava."""
-    loop_oreja = _abrir_parche_quad(bm, anillos, idx["skull_back"], idx["skull_cheek"], 1, 3)
+    loop_oreja = _abrir_parche_quad(bm, anillos, idx["skull_back"], idx["skull_cheek"], _i(22), _i(58))
 
     E = A.OREJA_L
     eje_up = (E["tip"] - E["base"]).normalized()
-    eje_fwd = Vector((0.26, -0.96, 0.08)).normalized()
+    eje_fwd = A.cab_dir(Vector((0.26, -0.96, 0.08)))
+    esc = (A.CAB_ESCALA.x + A.CAB_ESCALA.y + A.CAB_ESCALA.z) / 3.0
     eje_lat = eje_fwd.cross(eje_up).normalized()
     eje_fwd = eje_up.cross(eje_lat).normalized()
 
@@ -353,7 +372,7 @@ def _construir_oreja(bm: bmesh.types.BMesh, anillos: list, idx: dict):
 
     for v, ang in zip(loop_oreja, angs):
         ca, sa = math.cos(ang), math.sin(ang)
-        target = E["base"] + eje_lat * (0.0195 * ca) + eje_fwd * (0.0180 * sa)
+        target = E["base"] + eje_lat * (A.OREJA_ANCHO[0] * esc * ca) + eje_fwd * (A.OREJA_ANCHO[1] * esc * sa)
         v.co = v.co.lerp(target, 0.50)
 
     niveles = [
@@ -365,6 +384,7 @@ def _construir_oreja(bm: bmesh.types.BMesh, anillos: list, idx: dict):
     rings = [loop_oreja]
     n = len(loop_oreja)
     for t, w_lat, d_fwd, concav in niveles:
+        w_lat, d_fwd, concav = w_lat * esc, d_fwd * esc, concav * esc
         centro = E["base"].lerp(E["tip"], t)
         nuevo = []
         for ang in angs:
@@ -400,7 +420,7 @@ def _construir_oreja(bm: bmesh.types.BMesh, anillos: list, idx: dict):
 
 def _esculpir_orbita_y_parpados(bm: bmesh.types.BMesh, anillos: list, idx: dict):
     """Crea una órbita ocular profunda y expresiva con párpados gruesos almendrados y borde delineado."""
-    loop_orb = _abrir_parche_quad(bm, anillos, idx["skull_cheek"], idx["face_stop"], 2, 4)
+    loop_orb = _abrir_parche_quad(bm, anillos, idx["skull_cheek"], idx["face_stop"], _i(36), _i(72))
 
     ojo_c = A.OJO_L["center"]
     ojo_r = A.OJO_L["radius"]
@@ -485,9 +505,11 @@ def _esculpir_orbita_y_parpados(bm: bmesh.types.BMesh, anillos: list, idx: dict)
 
 def _esculpir_anatomia_analitica(bm: bmesh.types.BMesh):
     """Escultura anatómica determinista refinada (cráneo elegante, hocico y transición barbilla)."""
-    nose = A.CUELLO_CABEZA["nose_tip"]
-    jaw_tip = A.CUELLO_CABEZA["jaw_tip"]
-    ojo = A.OJO_L["center"]
+    # Los centros de cara y vientre están en el espacio v1: se evalúan sobre q = A.ref(p)
+    nose = Vector((0.0, -0.281, 0.294))
+    jaw_tip = Vector((0.0, -0.268, 0.274))
+    ojo = A.OJO_REF
+    P, H = A.PATA_DEL_L, A.PATA_TRAS_L
 
     def gauss(p: Vector, c: Vector, sx: float, sy: float, sz: float) -> float:
         dx = (p.x - c.x) / sx
@@ -498,10 +520,11 @@ def _esculpir_anatomia_analitica(bm: bmesh.types.BMesh):
 
     for v in bm.verts:
         p = v.co
+        q = A.ref(p)
         en_plano_medio = abs(p.x) < 1e-5
 
         # 1. Almohadillas de bigotes (:3) delicadas y proporcionadas (NO infladas)
-        w_wpad = gauss(p, Vector((0.0095, -0.274, 0.285)), 0.0075, 0.0085, 0.0062)
+        w_wpad = gauss(q, Vector((0.0095, -0.274, 0.285)), 0.0075, 0.0085, 0.0062)
         if w_wpad > 0.01:
             if not en_plano_medio:
                 p.x += 0.0028 * w_wpad
@@ -509,58 +532,74 @@ def _esculpir_anatomia_analitica(bm: bmesh.types.BMesh):
             p.z -= 0.0008 * w_wpad
 
         # 2. Surco nasal vertical (philtrum) fino bajo la trufa
-        w_phil = gauss(p, Vector((0.0, -0.280, 0.286)), 0.0024, 0.0055, 0.0050)
+        w_phil = gauss(q, Vector((0.0, -0.280, 0.286)), 0.0024, 0.0055, 0.0050)
         if w_phil > 0.01:
             p.y += 0.0022 * w_phil
 
         # 3. Trufa (rhinarium) felina compacta y ligeramente saliente con puente nasal limpio
-        w_nose = gauss(p, nose, 0.0050, 0.0050, 0.0038)
+        w_nose = gauss(q, nose, 0.0050, 0.0050, 0.0038)
         if w_nose > 0.01:
             p.y -= 0.0022 * w_nose
             p.z += 0.0009 * w_nose
 
         # 4. Stop nasal elegante entre los ojos y frente suavemente abovedada
-        w_stop = gauss(p, Vector((0.0, -0.262, 0.311)), 0.0095, 0.0080, 0.0075)
+        w_stop = gauss(q, Vector((0.0, -0.262, 0.311)), 0.0095, 0.0080, 0.0075)
         if w_stop > 0.01:
             p.z -= 0.0018 * w_stop
             p.y += 0.0012 * w_stop
 
-        w_forehead = gauss(p, Vector((0.0, -0.242, 0.345)), 0.022, 0.020, 0.013)
+        w_forehead = gauss(q, Vector((0.0, -0.242, 0.345)), 0.022, 0.020, 0.013)
         if w_forehead > 0.01:
             p.z += 0.0038 * w_forehead
             p.y -= 0.0020 * w_forehead
 
         # 5. Arcos superciliares protectores sobre el ojo (quita aspecto saltón!) y pómulo sutil
-        w_brow = gauss(p, ojo + Vector((0.002, -0.005, 0.013)), 0.011, 0.011, 0.0065)
+        w_brow = gauss(q, ojo + Vector((0.002, -0.005, 0.013)), 0.011, 0.011, 0.0065)
         if w_brow > 0.01:
             p.z += 0.0026 * w_brow
             p.y -= 0.0024 * w_brow
 
         # Pómulo sutil y elegante (mucho menos inflado que antes: +0.0018 en vez de +0.0055)
-        w_cheek = gauss(p, Vector((0.036, -0.238, 0.300)), 0.014, 0.016, 0.014)
+        w_cheek = gauss(q, Vector((0.036, -0.238, 0.300)), 0.014, 0.016, 0.014)
         if w_cheek > 0.01 and not en_plano_medio:
             p.x += 0.0018 * w_cheek
 
         # 6. Línea de la boca limpia y mentón compacto bien articulado
-        w_mouth = gauss(p, Vector((0.0075, -0.271, 0.279)), 0.012, 0.011, 0.0030)
+        w_mouth = gauss(q, Vector((0.0075, -0.271, 0.279)), 0.012, 0.011, 0.0030)
         if w_mouth > 0.02:
             p.y += 0.0024 * w_mouth
             if not en_plano_medio:
                 p.x -= 0.0012 * w_mouth
 
-        w_chin = gauss(p, jaw_tip + Vector((0.0, 0.003, -0.001)), 0.009, 0.010, 0.0065)
+        w_chin = gauss(q, jaw_tip + Vector((0.0, 0.003, -0.001)), 0.009, 0.010, 0.0065)
         if w_chin > 0.01:
             p.z -= 0.0022 * w_chin
             p.y -= 0.0012 * w_chin
 
-        # 7. Relieve sutil de escápula
-        w_scap = gauss(p, A.PATA_DEL_L["scapula_top"] + Vector((0.014, -0.008, -0.014)), 0.018, 0.026, 0.022)
+        # 7. Cruz (borde de la escápula) y masas musculares de hombro y muslo
+        w_scap = gauss(p, P["scapula_top"] + Vector((0.012, 0.004, -0.010)), 0.014, 0.020, 0.018)
         if w_scap > 0.01 and not en_plano_medio:
-            p.x += 0.0028 * w_scap
-            p.z += 0.0020 * w_scap
+            p.x += 0.0035 * w_scap
+            p.z += 0.0040 * w_scap
+        w_tri = gauss(p, P["shoulder"].lerp(P["elbow"], 0.60) + Vector((0.008, 0.010, 0.004)), 0.014, 0.024, 0.024)
+        if w_tri > 0.01 and not en_plano_medio:
+            p.x += 0.0060 * w_tri
+            p.y += 0.0025 * w_tri
+        w_delt = gauss(p, P["shoulder"] + Vector((0.010, -0.006, 0.006)), 0.012, 0.014, 0.016)
+        if w_delt > 0.01 and not en_plano_medio:
+            p.x += 0.0030 * w_delt
+            p.y -= 0.0020 * w_delt
+        w_isq = gauss(p, H["hip"].lerp(H["knee"], 0.35) + Vector((0.008, 0.032, -0.004)), 0.016, 0.020, 0.030)
+        if w_isq > 0.01 and not en_plano_medio:
+            p.x += 0.0040 * w_isq
+            p.y += 0.0055 * w_isq
+        w_cuad = gauss(p, H["hip"].lerp(H["knee"], 0.55) + Vector((0.010, -0.016, 0.0)), 0.014, 0.016, 0.022)
+        if w_cuad > 0.01 and not en_plano_medio:
+            p.x += 0.0035 * w_cuad
+            p.y -= 0.0020 * w_cuad
 
         # 8. Bolsa primordial sutil bajo el abdomen posterior
-        w_pouch = gauss(p, Vector((0.0, 0.042, 0.146)), 0.026, 0.038, 0.018)
+        w_pouch = gauss(q, Vector((0.0, 0.042, 0.146)), 0.026, 0.038, 0.018)
         if w_pouch > 0.01:
             p.z -= 0.0045 * w_pouch
 
@@ -583,18 +622,224 @@ def _esculpir_anatomia_analitica(bm: bmesh.types.BMesh):
             p.x = 0.0
 
 
+LABIO_COMISURA_Y = -0.234  # comisura bajo el ángulo externo del ojo, a ~1,4 cm de la articulación
+_GARGANTA = Vector((0.0, -0.231, 0.2850))  # fondo de la boca (espacio v1; la altura sale de labio_z)
+
+
+def labio_z(q: Vector) -> float:
+    """Altura de la línea del labio (espacio v1) en el punto `q`.
+
+    Adelante baja un poco sobre los caninos (el labio superior forma una "M" suave bajo las
+    almohadillas de los bigotes); por el costado sube hacia la comisura, que en el gato está muy
+    atrás, bajo el ojo: al abrir, los labios se separan en todo ese largo y no se estira un puente
+    de piel en el carrillo. La usan el corte de la boca y los pesos de la mandíbula.
+    """
+    ax = abs(q.x)
+    frente = 0.2779 - 0.0010 * math.exp(-0.5 * ((ax - 0.0058) / 0.0030) ** 2) + 0.20 * max(0.0, ax - 0.0095)
+    lado = 0.2786 + (q.y + 0.270) * 0.165
+    t = min(1.0, max(0.0, (q.y + 0.274) / 0.010))
+    w = t * t * (3.0 - 2.0 * t)
+    return frente + (lado - frente) * w
+
+
+# Anillos de la cavidad, del borde de la ranura hacia la garganta (espacio v1):
+# (avance hacia la garganta: metros si es < 0.01, si no fracción; altura arriba; altura abajo)
+_CAVIDAD = [
+    (0.0010, 0.0012, -0.0008, 1.00, 0.95),   # labio interior (borde pigmentado)
+    (0.0022, 0.0050, -0.0016, 0.97, 0.84),   # línea de la encía: el labio superior la cubre cerrada
+    (0.0050, 0.0062, -0.0034, 0.94, 0.72),   # encía hacia el paladar y el piso
+    (0.30, 0.0066, -0.0048, 1.00, 1.00),     # paladar y piso de la boca
+    (0.60, 0.0066, -0.0050, 1.00, 1.00),
+    (0.86, 0.0045, -0.0035, 1.00, 1.00),     # garganta
+]
+# Las dos últimas columnas angostan en X la mitad de arriba y la de abajo: la mandíbula es más angosta
+# que el hocico y, bajo la línea del labio, la piel se mete hacia adentro
+
+
+def _camino_labio(bm: bmesh.types.BMesh, refs: dict) -> list:
+    """Camino de aristas de comisura a comisura que sigue la línea del labio (Dijkstra)."""
+    import heapq
+    zona = {v for v, q in refs.items()
+            if q.y < LABIO_COMISURA_Y + 0.003 and q.z > 0.262 and abs(q.z - labio_z(q)) < 0.006}
+
+    def extremo(signo):
+        cand = [v for v in zona if refs[v].x * signo > 0.010]
+        return min(cand, key=lambda v: abs(refs[v].y - LABIO_COMISURA_Y) + abs(refs[v].z - labio_z(refs[v])))
+
+    ini, fin = extremo(1), extremo(-1)
+    dist, previo, cola = {ini: 0.0}, {}, [(0.0, id(ini), ini)]
+    while cola:
+        d, _, v = heapq.heappop(cola)
+        if v is fin:
+            break
+        if d > dist[v]:
+            continue
+        for e in v.link_edges:
+            w = e.other_vert(v)
+            if w not in zona:
+                continue
+            medio = (refs[v] + refs[w]) * 0.5
+            desvio = abs(medio.z - labio_z(medio))
+            nd = d + (refs[v] - refs[w]).length * (1.0 + (desvio / 0.0006) ** 2)
+            if nd < dist.get(w, 1e9):
+                dist[w], previo[w] = nd, (v, e)
+                heapq.heappush(cola, (nd, id(w), w))
+    aristas, v = [], fin
+    while v is not ini:
+        v, e = previo[v]
+        aristas.append(e)
+    return aristas
+
+
+def _abrir_boca(obj: bpy.types.Object) -> dict:
+    """Rasga la malla a lo largo de la línea del labio y construye la cavidad bucal detrás.
+
+    El corte es un camino de aristas de comisura a comisura llevado a la curva del labio y separado
+    con `split_edges`: los labios quedan juntos en reposo y su borde lleva pliegue total. El atributo
+    `labio` marca cada lado (+1 arriba, -1 abajo) para que `pesos.py` los separe sin ambigüedad.
+    Desde el borde se extruyen anillos hacia la garganta (labio interior, encía, paladar y piso)
+    que se cierran al fondo; por los costados forman la pared interna de la mejilla. Devuelve la
+    encía (espacio v1, ordenada de adelante hacia atrás por lado) para colocar los dientes.
+    """
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    capa_prof = bm.verts.layers.float.new("boca_prof")  # capas antes de tomar referencias
+    capa_labio = bm.verts.layers.float.new("labio")
+    capa_mand = bm.verts.layers.float.new("mandibula")
+    capa_pliegue = bm.edges.layers.float.get("crease_edge") or bm.edges.layers.float.new("crease_edge")
+    refs = {v: A.ref(v.co) for v in bm.verts}
+    camino = _camino_labio(bm, refs)
+    # Vértices del corte en orden. Dijkstra sigue aristas que zigzaguean: se relajan a lo largo del
+    # labio (espaciado parejo, curva suave en planta) y se llevan a la altura del labio; si no, el
+    # borde con pliegue queda aserrado al abrir
+    orden = [camino[0].verts[0] if camino[0].verts[0] not in camino[1].verts else camino[0].verts[1]]
+    for e in camino:
+        orden.append(e.other_vert(orden[-1]))
+    vecinos_piel = {w for v in orden for e in v.link_edges for w in (e.other_vert(v),)} - set(orden)
+    for _ in range(4):
+        qs = [refs[v] for v in orden]
+        for i in range(1, len(orden) - 1):
+            refs[orden[i]] = qs[i].lerp((qs[i - 1] + qs[i + 1]) * 0.5, 0.6)
+        for v in orden:
+            q = refs[v]
+            refs[v] = Vector((q.x, q.y, labio_z(q)))
+            v.co = A.cab(refs[v])
+        for w in vecinos_piel:  # la piel vecina acompaña sin caras flacas
+            prom = sum((n.co for e in w.link_edges for n in (e.other_vert(w),)), Vector()) / len(w.link_edges)
+            w.co = w.co.lerp(prom, 0.25)
+    bmesh.ops.split_edges(bm, edges=camino)
+
+    # Borde de la ranura, ordenado como un lazo
+    vecinos = {}
+    for e in bm.edges:
+        if e.is_boundary:
+            e[capa_pliegue] = 0.8  # canto firme: la subdivisión viva no separa los labios
+            for v in e.verts:
+                vecinos.setdefault(v, []).append(e.other_vert(v))
+    grados = sorted({len(v) for v in vecinos.values()})
+    assert grados == [2], f"el borde de la boca no es un lazo simple (grados {grados}, {len(vecinos)} vértices)"
+    lazo = [next(iter(vecinos))]
+    while len(lazo) <= len(vecinos):
+        sig = [v for v in vecinos[lazo[-1]] if v not in lazo[-2:]]
+        if not sig or sig[0] is lazo[0]:
+            break
+        lazo.append(sig[0])
+    assert len(lazo) == len(vecinos), f"la boca debe ser un único agujero ({len(lazo)} de {len(vecinos)})"
+
+    # Lado de cada vértice del borde, por topología: el lazo son dos cadenas entre las dos comisuras
+    # (las puntas del corte, que no se duplican). Una cadena entera es el labio de arriba y la otra
+    # el de abajo; decidirlo vértice a vértice por altura dejaba vértices "a media altura" cuya
+    # columna de la cavidad formaba una aleta al abrir
+    i1, i2 = sorted(lazo.index(v) for v in (orden[0], orden[-1]))
+    cadena_a = lazo[i1 + 1:i2]
+    cadena_b = lazo[i2 + 1:] + lazo[:i1]
+
+    def altura_media(cadena):
+        return sum(A.ref(f.calc_center_median()).z - labio_z(A.ref(f.calc_center_median()))
+                   for v in cadena for f in v.link_faces) / max(1, sum(len(v.link_faces) for v in cadena))
+
+    arriba = set(cadena_a if altura_media(cadena_a) > altura_media(cadena_b) else cadena_b)
+    lados = []
+    for i, v in enumerate(lazo):
+        q = A.ref(v.co)
+        lado = 0 if i in (i1, i2) else (1 if v in arriba else -1)
+        v[capa_labio] = float(lado)
+        lados.append((q, labio_z(q), lado))
+
+    # Piel de la mandíbula, por topología: desde el borde inferior se rellena por las aristas todo lo
+    # que está delante de la comisura. El corte separa arriba de abajo, así que el relleno no cruza
+    # al labio superior (decidirlo por altura arrastraba piel del labio superior y formaba aletas)
+    pila = [v for v, (_, _, lado) in zip(lazo, lados) if lado < 0]
+    visto = set(pila)
+    while pila:
+        v = pila.pop()
+        v[capa_mand] = 1.0
+        for e in v.link_edges:
+            w = e.other_vert(v)
+            if w in visto:
+                continue
+            q = A.ref(w.co)
+            if q.y > LABIO_COMISURA_Y - 0.002 or q.y > -0.205 or q.z < 0.226:
+                continue
+            visto.add(w)
+            pila.append(w)
+    arriba_lazo = {v for v, (_, _, lado) in zip(lazo, lados) if lado > 0}
+    assert not (visto & arriba_lazo), "el relleno de la mandíbula cruzó al labio superior"
+
+    anillos = [lazo]
+    encia = {"sup": [], "inf": []}
+    for k, (avance, dz_s, dz_i, ancho_s, ancho_i) in enumerate(_CAVIDAD, start=1):
+        nuevo = []
+        for q, zl, lado in lados:
+            dz = dz_s if lado > 0 else (dz_i if lado < 0 else 0.0)
+            ancho = ancho_s if lado > 0 else (ancho_i if lado < 0 else 0.5 * (ancho_s + ancho_i))
+            # Avanza en planta hacia la garganta; la altura va relativa a la línea del labio en ese
+            # mismo punto: el piso corre ~5 mm bajo ella y el paladar sobre ella hasta el fondo (si
+            # todo convergiera a un punto, el piso subiría como un cerro sobre el labio inferior)
+            base = Vector((q.x * ancho, q.y, 0.0))
+            hacia = Vector((_GARGANTA.x, _GARGANTA.y, 0.0)) - base
+            t = min(1.0, avance / hacia.length) if avance < 0.01 else avance
+            p = base + hacia * t
+            p.z = labio_z(p) + dz
+            nv = bm.verts.new(A.cab(p))
+            nv[capa_prof] = k / len(_CAVIDAD)
+            nv[capa_labio] = float(lado)
+            nuevo.append(nv)
+            if k == 2 and lado != 0:
+                encia["sup" if lado > 0 else "inf"].append(p)
+        previo_a = anillos[-1]
+        n = len(previo_a)
+        for i in range(n):
+            f = bm.faces.new((previo_a[i], previo_a[(i + 1) % n], nuevo[(i + 1) % n], nuevo[i]))
+            f.material_index = 4
+        anillos.append(nuevo)
+    ultimo = anillos[-1]
+    garganta = Vector((_GARGANTA.x, _GARGANTA.y + 0.003, 0.0))
+    garganta.z = labio_z(garganta)
+    fondo = bm.verts.new(A.cab(garganta))
+    fondo[capa_prof] = 1.0
+    for i in range(len(ultimo)):
+        f = bm.faces.new((ultimo[i], ultimo[(i + 1) % len(ultimo)], fondo))
+        f.material_index = 4
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    for f in bm.faces:
+        f.smooth = True
+    bm.to_mesh(obj.data)
+    bm.free()
+    return encia
+
+
 def _asignar_materiales_regiones_finas(obj: bpy.types.Object):
     """Asigna índices de material sobre la malla ya subdividida (nivel 1 horneado -> ~5 000 quads!),
     logrando contornos orgánicos y precisos en trufa triangular, concha de oreja, almohadillas,
     boca y delineado ocular."""
     mesh = obj.data
-    E = A.OREJA_L
-    eje_ear = (E["tip"] - E["base"]).normalized()
+    E = A.OREJA_REF  # regiones escritas en el espacio v1: se evalúan sobre A.ref(centro)
 
     for poly in mesh.polygons:
         if poly.material_index == 5:  # Delineado_Ojo ya marcado en el labio palpebral
             continue
-        c = poly.center
+        c = A.ref(poly.center)
         n = poly.normal
         ax = abs(c.x)
 
@@ -625,10 +870,6 @@ def _asignar_materiales_regiones_finas(obj: bpy.types.Object):
             poly.material_index = 3
             continue
 
-        # 4. Línea de boca
-        if ax < 0.010 and -0.277 < c.y < -0.262 and 0.276 < c.z < 0.2805:
-            poly.material_index = 4
-            continue
 
         poly.material_index = 0
 
@@ -664,14 +905,52 @@ def _crear_ojos(coleccion) -> tuple[bpy.types.Object, bpy.types.Object]:
     return ojos[0], ojos[1]
 
 
-def _crear_boca_interna(coleccion) -> tuple[bpy.types.Object, bpy.types.Object]:
-    """Crea lengua articulada y colmillos felinos dentro de la cavidad bucal."""
+def _diente(bm: bmesh.types.BMesh, raiz: Vector, eje: Vector, largo: float, radio: float,
+            curva: Vector = Vector((0.0, 0.0, 0.0)), a_lo_largo: Vector | None = None, alargado: float = 1.0):
+    """Cono de 8 lados de `raiz` a lo largo de `eje`, con punta curvada hacia `curva`. Con
+    `a_lo_largo` y `alargado` > 1 la sección es elíptica (cuchilla de premolar)."""
+    eje = eje.normalized()
+    u = (a_lo_largo - eje * a_lo_largo.dot(eje)).normalized() if a_lo_largo else eje.orthogonal().normalized()
+    w = eje.cross(u)
+    u = u * alargado
+    anillos = []
+    for t, r in ((0.0, radio), (0.45, radio * 0.82), (0.80, radio * 0.45), (1.0, radio * 0.06)):
+        c = raiz + eje * (largo * t) + curva * (t * t)
+        anillos.append([bm.verts.new(c + (u * math.cos(a) + w * math.sin(a)) * r)
+                        for a in (2.0 * math.pi * k / 8 for k in range(8))])
+    for r0, r1 in zip(anillos, anillos[1:]):
+        for k in range(8):
+            bm.faces.new((r0[k], r0[(k + 1) % 8], r1[(k + 1) % 8], r1[k]))
+    bm.faces.new(anillos[0][::-1])
+    bm.faces.new(anillos[-1])
+
+
+def _sobre_encia(arco: list, signo: int, s_arco: float) -> tuple[Vector, Vector, Vector]:
+    """Punto de la encía (espacio v1) a `s_arco` metros de la línea media por el lado `signo`, la
+    dirección hacia adentro de la boca y la tangente de la arcada en ese punto."""
+    lado = [p for p in arco if p.x * signo >= 0.0]
+    lado.sort(key=lambda p: math.atan2(abs(p.x), _GARGANTA.y - p.y))  # de adelante hacia atrás
+    pts = [Vector((0.0, lado[0].y, lado[0].z))] + lado
+    acum = 0.0
+    for p0, p1 in zip(pts, pts[1:]):
+        l = (p1 - p0).length
+        if acum + l >= s_arco or p1 is pts[-1]:
+            p = p0.lerp(p1, min(1.0, (s_arco - acum) / max(l, 1e-6)))
+            adentro = Vector((_GARGANTA.x - p.x, _GARGANTA.y - p.y, 0.0)).normalized()
+            return p, adentro, (p1 - p0).normalized()
+        acum += l
+    return pts[-1], Vector((0.0, 1.0, 0.0)), Vector((0.0, 1.0, 0.0))
+
+
+def _crear_boca_interna(coleccion, encia: dict):
+    """Lengua plana sobre el piso de la boca y dentadura sobre la encía real (incisivos, caninos de
+    ~6 y ~4,5 mm de corona, premolares y carnicera)."""
     mesh_l = bpy.data.meshes.new("Lengua")
     bm = bmesh.new()
     pts = [A.CUELLO_CABEZA["tongue_root"], A.CUELLO_CABEZA["tongue_mid"], A.CUELLO_CABEZA["tongue_tip"]]
-    radios = [(0.0065, 0.0026), (0.0058, 0.0020), (0.0040, 0.0014)]
+    radios = [(0.0060, 0.0020), (0.0058, 0.0017), (0.0042, 0.0012)]
     rings = []
-    n = 10
+    n = 12
     for p, (rx, rz) in zip(pts, radios):
         ring = [bm.verts.new(p + Vector((rx * math.cos(2 * math.pi * k / n), 0.0,
                                          rz * math.sin(2 * math.pi * k / n)))) for k in range(n)]
@@ -680,7 +959,7 @@ def _crear_boca_interna(coleccion) -> tuple[bpy.types.Object, bpy.types.Object]:
         for k in range(n):
             k2 = (k + 1) % n
             bm.faces.new((r0[k], r0[k2], r1[k2], r1[k]))
-    for ring, off in ((rings[0], Vector((0, 0.003, 0))), (rings[-1], Vector((0, -0.002, 0)))):
+    for ring, off in ((rings[0], Vector((0, 0.003, 0))), (rings[-1], Vector((0, -0.003, 0.0005)))):
         c_v = bm.verts.new((sum((v.co for v in ring), Vector()) / n) + off)
         for k in range(0, n, 2):
             bm.faces.new((ring[k], ring[(k + 1) % n], ring[(k + 2) % n], c_v))
@@ -692,31 +971,47 @@ def _crear_boca_interna(coleccion) -> tuple[bpy.types.Object, bpy.types.Object]:
     lengua = bpy.data.objects.new("Lengua", mesh_l)
     coleccion.objects.link(lengua)
 
-    mesh_d = bpy.data.meshes.new("Dientes")
-    bm = bmesh.new()
-    colmillos = [
-        (Vector(( 0.0050, -0.265, 0.283)), -0.0042, 0.0012),
-        (Vector((-0.0050, -0.265, 0.283)), -0.0042, 0.0012),
-        (Vector(( 0.0042, -0.263, 0.277)),  0.0033, 0.0010),
-        (Vector((-0.0042, -0.263, 0.277)),  0.0033, 0.0010),
-    ]
-    for base, dz, rad in colmillos:
-        res = bmesh.ops.create_cone(
-            bm, cap_ends=True, cap_tris=False, segments=8,
-            radius1=rad, radius2=rad * 0.15, depth=abs(dz)
-        )
-        mat = Matrix.Translation(base + Vector((0, 0, dz * 0.5)))
-        if dz < 0:
-            mat = mat @ Matrix.Rotation(math.pi, 4, "X")
-        bmesh.ops.transform(bm, matrix=mat, verts=res["verts"])
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(mesh_d)
-    bm.free()
-    for p in mesh_d.polygons:
-        p.use_smooth = True
-    dientes = bpy.data.objects.new("Dientes", mesh_d)
-    coleccion.objects.link(dientes)
-    return lengua, dientes
+    def dentadura(nombre, arco, abajo: bool):
+        """Dentadura de una arcada sobre la línea de la encía, por largo de arco desde la línea
+        media (gato: I3/3 C1/1 P3/2 M1/1). Cada diente hunde 1 mm su base en la encía."""
+        mesh_d = bpy.data.meshes.new(nombre)
+        bm = bmesh.new()
+        arriba = Vector((0.0, 0.0, 1.0))
+        # (arco desde la línea media, corona, radio, alargado a lo largo de la arcada, apertura afuera)
+        if abajo:
+            # incisivos inferiores cortos: con la boca cerrada su punta queda bajo la ranura
+            piezas = [(0.0007, 0.0008, 0.00050, 1.0, 0.0), (0.0020, 0.0009, 0.00050, 1.0, 0.0),
+                      (0.0033, 0.0010, 0.00055, 1.0, 0.0), (0.0054, 0.0062, 0.00160, 1.0, 0.22),
+                      (0.0110, 0.0024, 0.00085, 1.9, 0.0), (0.0145, 0.0029, 0.00095, 2.1, 0.0),
+                      (0.0185, 0.0034, 0.00105, 2.4, 0.0)]
+        else:
+            piezas = [(0.0007, 0.0014, 0.00055, 1.0, 0.0), (0.0020, 0.0015, 0.00055, 1.0, 0.0),
+                      (0.0033, 0.0017, 0.00065, 1.0, 0.0), (0.0070, 0.0075, 0.00170, 1.0, 0.10),
+                      (0.0100, 0.0012, 0.00060, 1.4, 0.0), (0.0135, 0.0025, 0.00090, 2.0, 0.0),
+                      (0.0178, 0.0035, 0.00110, 2.5, 0.0), (0.0215, 0.0010, 0.00070, 1.3, 0.0)]
+        for signo in (1, -1):
+            for s_arco, corona, radio, alargado, apertura in piezas:
+                p, adentro, tangente = _sobre_encia(arco, signo, s_arco)
+                sentido = (arriba if abajo else -arriba) - adentro * apertura  # caninos abiertos afuera
+                sentido.normalize()
+                # Base hundida 1 mm en la encía; los inferiores, más adentro (el mentón retrocede)
+                raiz = p + adentro * (0.0016 if abajo else 0.0004) - sentido * (0.0006 if abajo else 0.0010)
+                curva = adentro * (0.0010 if corona > 0.004 else 0.0)  # el canino se curva adentro
+                _diente(bm, A.cab(raiz), A.cab_dir(sentido), corona + 0.0010, radio, curva,
+                        A.cab_dir(tangente), alargado)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.to_mesh(mesh_d)
+        bm.free()
+        for p in mesh_d.polygons:
+            p.use_smooth = True
+        obj = bpy.data.objects.new(nombre, mesh_d)
+        coleccion.objects.link(obj)
+        return obj
+
+    # Superiores cuelgan de la cabeza; inferiores de la mandíbula
+    dientes = dentadura("Dientes", encia["sup"], abajo=False)
+    dientes_inf = dentadura("Dientes_Inf", encia["inf"], abajo=True)
+    return lengua, dientes, dientes_inf
 
 
 def _crear_garras(coleccion) -> dict:
@@ -795,7 +1090,9 @@ def construir_mallas(coleccion) -> dict:
     mesh = bpy.data.meshes.new("Gato_Cuerpo")
     bm = bmesh.new()
 
-    anillos, idx = _construir_tronco_cabeza_cola(bm, n_seg=10)
+    for nombre in ("pata_del", "pata_tras"):  # antes de crear vértices: agregar capas después
+        bm.verts.layers.float.new(nombre)     # invalida las referencias a BMVert
+    anillos, idx = _construir_tronco_cabeza_cola(bm, n_seg=N_SEG)
     _construir_patas(bm, anillos, idx)
     _construir_oreja(bm, anillos, idx)
     meta_parpados = _esculpir_orbita_y_parpados(bm, anillos, idx)
@@ -857,6 +1154,7 @@ def construir_mallas(coleccion) -> dict:
 
     # Asignar regiones finas (trufa triangular, concha auricular, almohadillas, boca)
     _asignar_materiales_regiones_finas(cuerpo)
+    encia = _abrir_boca(cuerpo)
 
     for p in cuerpo.data.polygons:
         p.use_smooth = True
@@ -872,7 +1170,7 @@ def construir_mallas(coleccion) -> dict:
     subd.boundary_smooth = "PRESERVE_CORNERS"
 
     ojo_l, ojo_r = _crear_ojos(coleccion)
-    lengua, dientes = _crear_boca_interna(coleccion)
+    lengua, dientes, dientes_inf = _crear_boca_interna(coleccion, encia)
     garras = _crear_garras(coleccion)
 
     return {
@@ -881,6 +1179,7 @@ def construir_mallas(coleccion) -> dict:
         "ojo_r": ojo_r,
         "lengua": lengua,
         "dientes": dientes,
+        "dientes_inf": dientes_inf,
         "garras": garras,
         "parpados_coords": parpados_coords,
     }

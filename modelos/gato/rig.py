@@ -110,7 +110,7 @@ def construir_rig(coleccion, partes_malla: dict) -> bpy.types.Object:
     # --- 1. Raíz y Centro de Masa ---
     root = _crear_hueso(eb, "root", Vector((0, 0, 0)), Vector((0, -0.10, 0)),
                         deform=False, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_ctrl)
-    cog = _crear_hueso(eb, "cog", Vector((0, 0.01, 0.220)), Vector((0, -0.06, 0.220)),
+    cog = _crear_hueso(eb, "cog", Vector((0, -0.010, 0.215)), Vector((0, -0.080, 0.215)),
                        padre=root, deform=False, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_ctrl)
 
     # --- 2. Columna vertebral felina flexible (6 segmentos + respiración) ---
@@ -125,17 +125,17 @@ def construir_rig(coleccion, partes_malla: dict) -> bpy.types.Object:
                         padre=lum2, connect=True, deform=True, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_deform)
     tho2 = _crear_hueso(eb, "spine_thoracic_2", C["thoracic_2"], C["chest"],
                         padre=tho1, connect=True, deform=True, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_deform)
-    chest = _crear_hueso(eb, "spine_chest", C["chest"], C["chest"] + Vector((0, -0.022, 0.012)),
+    chest = _crear_hueso(eb, "spine_chest", C["chest"], A.CUELLO_CABEZA["neck_1"],
                          padre=tho2, connect=True, deform=True, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_deform)
 
     # Hueso de respiración/jadeo independiente en el interior del tórax
-    _crear_hueso(eb, "breathing", Vector((0, -0.062, 0.200)), Vector((0, -0.062, 0.148)),
+    _crear_hueso(eb, "breathing", Vector((0, -0.065, 0.195)), Vector((0, -0.065, 0.145)),
                  padre=tho1, deform=True, roll_axis=Vector((0, -1, 0)), coleccion_huesos=bc_deform)
 
     # --- 3. Cuello (3 seg.) y Cabeza (padre directo de orejas, ojos y mandíbula) ---
     N = A.CUELLO_CABEZA
     neck1 = _crear_hueso(eb, "neck_1", N["neck_1"], N["neck_2"],
-                         padre=chest, connect=False, deform=True, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_deform)
+                         padre=chest, connect=True, deform=True, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_deform)
     neck2 = _crear_hueso(eb, "neck_2", N["neck_2"], N["neck_3"],
                          padre=neck1, connect=True, deform=True, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_deform)
     neck3 = _crear_hueso(eb, "neck_3", N["neck_3"], N["occiput"],
@@ -144,7 +144,8 @@ def construir_rig(coleccion, partes_malla: dict) -> bpy.types.Object:
                         padre=neck3, connect=True, deform=True, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_deform)
 
     # Blanco de mirada opcional de cabeza (en espacio de root, sin ciclos)
-    _crear_hueso(eb, "ctrl_head_look", Vector((0, -0.65, 0.31)), Vector((0, -0.71, 0.31)),
+    z_ojos = A.OJO_L["center"].z
+    _crear_hueso(eb, "ctrl_head_look", Vector((0, -0.65, z_ojos)), Vector((0, -0.71, z_ojos)),
                  padre=root, deform=False, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_ctrl)
 
     # Mandíbula y lengua (padres directos bajo head/jaw)
@@ -199,6 +200,12 @@ def construir_rig(coleccion, partes_malla: dict) -> bpy.types.Object:
         # Controles IK delanteros (bajo root -> cero ciclos!)
         ik_pf = _crear_hueso(eb, f"ik_paw_front{suf}", P["paw_ball"], P["toe_tip"],
                              padre=root, deform=False, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_ik)
+        # Mira de la escápula: sobre su eje en reposo, a la altura del piso, y viaja con la pata.
+        # Así la escápula (sin unión ósea) acompaña el alcance de la mano sin moverse en reposo.
+        eje_sc = (P["shoulder"] - P["scapula_top"]).normalized()
+        mira = P["scapula_top"] + eje_sc * ((P["scapula_top"].z - P["paw_ball"].z) / -eje_sc.z)
+        _crear_hueso(eb, f"ctrl_scapula_aim{suf}", mira, mira + Vector((0, -0.02, 0)),
+                     padre=ik_pf, deform=False, roll_axis=Vector((0, 0, 1)), coleccion_huesos=bc_ik)
         # Pivote de muñeca hijo de ik_paw_front (permite flexionar carpo o bajar muñeca en esfinge)
         wpiv = _crear_hueso(eb, f"ctrl_wrist_pivot{suf}", P["paw_ball"], P["carpus"],
                             padre=ik_pf, deform=False, roll_axis=Vector((0, 1, 0)), coleccion_huesos=bc_ik)
@@ -283,6 +290,19 @@ def construir_rig(coleccion, partes_malla: dict) -> bpy.types.Object:
         ik_f.chain_count = 2
         _agregar_driver_prop(arm_obj, ik_f, "influence", f"ik_front_{prop_suf}")
 
+        # Escápula flotante: rota ~40 % hacia donde va la mano (alcance y empuje)
+        dt_sc = pb[f"scapula{suf}"].constraints.new("DAMPED_TRACK")
+        dt_sc.name = "Escapula_Sigue_Mano"
+        dt_sc.target = arm_obj
+        dt_sc.subtarget = f"ctrl_scapula_aim{suf}"
+        dt_sc.track_axis = "TRACK_Y"
+        dt_sc.influence = 0.4
+
+        # Codo y rodilla son bisagras: sin giro en Y/Z y con su rango de movimiento real
+        # (el solver IK ignora el constraint Limit Rotation; se usan los límites IK del hueso)
+        _limitar_bisagra(arm_obj, f"forearm{suf}", f"humerus{suf}", 25.0, 165.0)
+        _limitar_bisagra(arm_obj, f"shin{suf}", f"thigh{suf}", 25.0, 165.0)
+
         # Metacarpo apunta siempre hacia la bola de la pata
         dt_cf = pb[f"carpus{suf}"].constraints.new("DAMPED_TRACK")
         dt_cf.name = "Alinear_Metacarpo"
@@ -334,8 +354,10 @@ def construir_rig(coleccion, partes_malla: dict) -> bpy.types.Object:
         _agregar_driver_prop(arm_obj, pb[f"claws_back{suf}"], "location", f"claws_back_{prop_suf}",
                              expr="0.011 * v", index=1)
 
-    # Drivers de inflado de cola (tail_puff) sobre escala X/Z local de tail_02..tail_10
+    # Drivers de inflado de cola (tail_puff) sobre escala X/Z local de tail_02..tail_10. Sin heredar
+    # escala: si no, el inflado se multiplica segmento a segmento hacia la punta.
     for i in range(2, len(A.COLA_PUNTOS)):
+        arm_obj.data.bones[f"tail_{i:02d}"].inherit_scale = "NONE"
         tb = pb[f"tail_{i:02d}"]
         for ax in (0, 2):
             _agregar_driver_prop(arm_obj, tb, "scale", "tail_puff", expr="1.0 + 0.55 * v", index=ax)
@@ -367,6 +389,8 @@ def construir_rig(coleccion, partes_malla: dict) -> bpy.types.Object:
     colgar_de_hueso(partes_malla["ojo_l"], "eye.L")
     colgar_de_hueso(partes_malla["ojo_r"], "eye.R")
     colgar_de_hueso(partes_malla["dientes"], "head")
+    colgar_de_hueso(partes_malla["dientes_inf"], "jaw")
+
     colgar_de_hueso(partes_malla["garras"]["Garras_Del.L"], "claws_front.L")
     colgar_de_hueso(partes_malla["garras"]["Garras_Del.R"], "claws_front.R")
     colgar_de_hueso(partes_malla["garras"]["Garras_Tras.L"], "claws_back.L")
@@ -380,6 +404,30 @@ def construir_rig(coleccion, partes_malla: dict) -> bpy.types.Object:
 
     bpy.context.view_layer.update()
     return arm_obj
+
+
+def _limitar_bisagra(arm_obj, hueso: str, padre: str, ang_min: float, ang_max: float):
+    """Bloquea Y/Z del hueso en el IK y limita su eje X al rango articular [ang_min, ang_max]
+    (ángulo interno entre hueso y padre, 180° = recta; Jaeger 2007, Lascelles 2012)."""
+    db = arm_obj.data.bones
+    b, p = db[hueso], db[padre]
+    eje_x = b.matrix_local.to_3x3().col[0].normalized()
+    v_b = (b.tail_local - b.head_local).normalized()
+    v_p = (p.head_local - p.tail_local).normalized()
+
+    def angulo(rot_deg):
+        v = Matrix.Rotation(math.radians(rot_deg), 3, eje_x) @ v_b
+        return math.degrees(v.angle(v_p))
+
+    reposo = angulo(0.0)
+    signo = 1.0 if angulo(5.0) > reposo else -1.0  # signo de X que abre la articulación
+    pbn = arm_obj.pose.bones[hueso]
+    pbn.lock_ik_y = True
+    pbn.lock_ik_z = True
+    pbn.use_ik_limit_x = True
+    lim_a, lim_b = signo * (ang_max - reposo), signo * (ang_min - reposo)
+    pbn.ik_min_x = math.radians(min(lim_a, lim_b))
+    pbn.ik_max_x = math.radians(max(lim_a, lim_b))
 
 
 def _calibrar_pole_angles(arm_obj):

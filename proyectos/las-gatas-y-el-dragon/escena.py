@@ -1,11 +1,15 @@
 """Las gatas y el dragón, escenas 1 a 8 (con el regreso del dueño y los créditos). El guión está en
-guion.md. El render completo son horas: se renderiza por escena y se unen con unir.sh.
+guion.md. Usa los nuevos modelos procedurales propios del repo (`modelos/gato` con presets NEGRA y
+CAFE tuerta, y `modelos/dragon` Dragón Chino). El render completo son horas: se renderiza por escena
+y se unen con unir.sh.
 
     ./render.sh proyectos/las-gatas-y-el-dragon --escena 2                -> render/escena-2.mp4
     ./render.sh proyectos/las-gatas-y-el-dragon --cuadro 60,150           -> render/cuadro-60.png, ...
     ./render.sh proyectos/las-gatas-y-el-dragon --cuadro 60,150 --rapido  -> igual, en borrador
+    ./render.sh proyectos/las-gatas-y-el-dragon --cuadro 60 --cycles      -> fuerza Cycles CPU
     proyectos/las-gatas-y-el-dragon/unir.sh                               -> render/video.mp4
 """
+import ctypes.util
 import math
 import os
 import sys
@@ -15,9 +19,17 @@ import bpy
 from mathutils import Euler, Matrix, Quaternion, Vector
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, AQUI)
-from dragon import dragon  # noqa: E402  (dragon.py, junto a este archivo)
+RAIZ = os.path.dirname(os.path.dirname(AQUI))
+for _p in (AQUI, RAIZ):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from dragon import DRAGON_PRESET, dragon, objetos_dragon  # noqa: E402
 import dueno  # noqa: E402
+from modelos.dragon import poses as DP  # noqa: E402
+from modelos.dragon.efectos import disparar_resoplido  # noqa: E402
+from modelos.gato import poses as GP  # noqa: E402
+from modelos.gato.generar_gato import crear_gato  # noqa: E402
 
 PH = os.path.join(AQUI, "recursos", "polyhaven")
 FPS, SEGUNDOS = 30, 80
@@ -37,7 +49,15 @@ VENTANA = (0.4, 1.9, 0.9, 2.1)  # x desde, x hasta, z desde, z hasta
 ALFOMBRA = (-0.55, 0.55)
 
 
-def escena(s):
+def _ocultar_curvas_en_viewport(ocultar_mod: bool):
+    """Desactiva temporalmente deformadores de Hair Curves durante el horneado de claves."""
+    for o in bpy.data.objects:
+        if o.type == "CURVES":
+            for m in o.modifiers:
+                m.show_viewport = not ocultar_mod
+
+
+def escena(s, cantidad_pelo=48000, cantidad_melena=11000, preset_dragon=DRAGON_PRESET):
     madera, muro = pbr("Piso", "wood_floor", 1.5), pbr("Muro", "beige_wall_001", 2)
     roble, lana = pbr("Roble", "oak_veneer_01", 1), pbr("Lana", "poly_wool_herringbone", 0.6)
     lana_bsdf = lana.node_tree.nodes["Principled BSDF"]
@@ -68,25 +88,28 @@ def escena(s):
 
     luces(s)
     polvo()
-    negra = gata("Negra", **NEGRA, donde=(-0.80, 1.42), giro=30, fase=0, lado=1, altura=0.392)
-    cafe = gata("Café", **CAFE, donde=(-0.54, 1.44), giro=42, fase=2, lado=-1, altura=0.392)
+    negra = gata("Negra", preset="NEGRA", donde=(-0.82, 1.44), giro=30, fase=0, lado=1, altura=SOFA,
+                 cantidad_pelo=cantidad_pelo, hornear=True, semilla=42)
+    cafe = gata("Café", preset="CAFE", donde=(-0.54, 1.46), giro=42, fase=2, lado=-1, altura=SOFA,
+                cantidad_pelo=cantidad_pelo, hornear=False, semilla=107,
+                contextura=0.25, largo_pelo=1.12)
     oreja(negra, 176)
     s.frame_set(1)  # los keyframes del susto dejan cargada la pose alerta: se mide dormida
-    cabezas = sum((a.matrix_world @ a.pose.bones["Head"].head for a in (negra, cafe)), Vector()) / 2
+    cabezas = sum((cabeza_de(a) for a in (negra, cafe)), Vector()) / 2
     # Relleno suave desde el lado de las cámaras: el sol entra por detrás y deja las caras a oscuras.
     relleno = luz("Relleno de caras", "AREA", cabezas + Vector((0.7, -0.6, 0.35)), 3, (1.0, 0.88, 0.75))
     relleno.rotation_euler = (cabezas - relleno.location).to_track_quat("-Z", "Y").to_euler()
     relleno.data.size, relleno.data.volume_factor = 0.8, 0
 
-    iluminacion_global()
+    iluminacion_global(s)
     compositor(s)
 
-    # Escenas 2 a 8, armadas después de hornear la luz del living: así la escena 1 no cambia.
-    pelo = [m for o in bpy.data.objects if o.type == "MESH" for m in o.modifiers if m.type == "PARTICLE_SYSTEM"]
-    for m in pelo:
-        m.show_viewport = False  # armar la animación evalúa la escena cientos de veces: sin pelo es rápido
+    # Escenas 2 a 8, armadas después de hornear la luz del living.
+    _ocultar_curvas_en_viewport(True)  # armar la animación evalúa la escena cientos de veces: sin pelo es rápido
     sonda = bano()
-    drag = dragon_en_pasillo()
+    drag_data = dragon_en_pasillo(cantidad_melena=cantidad_melena, preset=preset_dragon)
+    drag = drag_data["armature"]
+    _ocultar_curvas_en_viewport(True)  # también desactiva la melena recién creada del dragón
     animar_dragon(drag)
     cerrar_puerta(puerta_principal)
     animar_gatas(s, negra, cafe, drag, puerta_principal)
@@ -94,10 +117,9 @@ def escena(s):
     humo_del_dragon(s, drag)
     hornear_bano(s, sonda)
     planos = el_regreso(s, negra, cafe, puerta_principal)
-    camaras(s, cabezas, negra, cafe, drag, planos)
+    camaras(s, cabezas, negra, cafe, drag_data, planos)
     creditos(s)
-    for m in pelo:
-        m.show_viewport = True
+    _ocultar_curvas_en_viewport(False)
 
 
 # --- construcción --------------------------------------------------------------------------
@@ -449,13 +471,14 @@ def luces(s):
     sombra.keyframe_insert("location", frame=PORTAZO + 80)
 
 
-def iluminacion_global():
-    """Sonda de volumen horneada en el living: sin ella la luz no rebota y el interior queda muy oscuro."""
+def iluminacion_global(s):
+    """Sonda de volumen horneada en el living (solo en EEVEE; Cycles calcula GI nativamente)."""
     sonda = bpy.data.objects.new("GI", bpy.data.lightprobes.new("GI", "VOLUME"))
     bpy.context.collection.objects.link(sonda)
     sonda.location, sonda.scale = (0, 0, H / 2), ((X1 - X0) / 2, (Y1 - Y0) / 2, H / 2)
     sonda.data.resolution_x, sonda.data.resolution_y, sonda.data.resolution_z = 16, 12, 8
-    bpy.ops.object.lightprobe_cache_bake(subset="ALL")  # bloquea ~4 s, también con --background
+    if s.render.engine == "BLENDER_EEVEE":
+        bpy.ops.object.lightprobe_cache_bake(subset="ALL")  # bloquea ~4 s, también con --background
 
 
 def compositor(s):
@@ -497,77 +520,79 @@ def polvo():
 
 
 # --- gatas ---------------------------------------------------------------------------------
-# Modelo "Rigged and animated Cat" de JonasDichelle (CC-BY 3.0, ver CREDITOS.md). Mira hacia -y, su
-# suelo está en z = -2.75 y mide ~8 unidades de nariz a anca: a escala 0.058 queda en 46 cm.
-GATO = os.path.join(AQUI, "recursos", "gato", "cat.blend")
-ESCALA, SUELO = 0.058, -2.75
-AGACHE = 3.0  # cuánto baja el cuerpo, en unidades del modelo, para quedar echada
-NEGRA = dict(oscuro=(0.004, 0.0035, 0.0035), claro=(0.02, 0.017, 0.016), iris=(0.6, 0.36, 0.04), manchas=False)
-CAFE = dict(oscuro=(0.035, 0.02, 0.01), claro=(0.3, 0.18, 0.085), iris=(0.42, 0.48, 0.1), tuerta=True)
+# Modelo genérico de gato doméstico (`modelos/gato`), escala 1:1 en metros, mira hacia -Y y pisa en
+# Z = 0. Incluye Hair Curves, bigotes, párpados reales, pupila animable y preset CAFE (torbie tuerta).
+GROSOR_BIGOTE = 0.00014  # diámetro en la raíz, en metros (controla s["bigotes"] en camaras())
+GATAS_DATA = {}
 
 
-def gata(nombre, oscuro, claro, iris, donde, giro, fase, lado, tuerta=False, manchas=True, altura=0):
-    """Agrega una copia del modelo, dormida en pose de pan. Devuelve el armature. Con manchas=False,
-    el pelaje es parejo y no toma las manchas de calicó de la textura."""
-    with bpy.data.libraries.load(GATO) as (_, datos):
-        datos.objects = ["Armature", "Cat", "Sphere", "Sphere.001"]
-    for o in datos.objects:
-        bpy.context.collection.objects.link(o)
-    arm, cuerpo, ojo_izq, ojo_der = datos.objects  # Sphere.001 (x < 0) es el ojo derecho
-    arm.name, cuerpo.name = nombre, f"{nombre} cuerpo"
-    arm.animation_data_clear()  # viene con la acción Walk puesta
-    for pb in arm.pose.bones:
-        pb.location, pb.rotation_quaternion, pb.scale = (0, 0, 0), (1, 0, 0, 0), (1, 1, 1)
-    arm.scale = (ESCALA,) * 3
-    arm.location = (*donde, altura - (SUELO + AGACHE) * ESCALA)
-    arm.rotation_euler.z = math.radians(giro)
-    pelo_ps = cuerpo.particle_systems[0]
-    pelo_ps.use_hair_dynamics = False  # sin simulación: el pelo queda peinado
-    # El grosor y el rizo/rugosidad de las hebras hijas se miden en el mundo y no se achican con el
-    # objeto: sin esto, a escala 0.058 quedan rizos de 20 cm y hebras de 1 cm de grosor.
-    st = pelo_ps.settings
-    for prop in ("radius_scale", "kink_amplitude", "roughness_1", "roughness_2", "roughness_endpoint", "child_radius"):
-        setattr(st, prop, getattr(st, prop) * ESCALA)
-    # Pelo corto de gata doméstica: sin rizo, mechones menos pegados y más hebras.
-    # El pelo se regenera en el CPU en cada cuadro (y tres veces con desenfoque de movimiento): es lo
-    # que más pesa en el render. Con 250 hijas y 4 segmentos por hebra no se ve la diferencia con 450 y 8.
-    st.kink, st.clump_factor, st.rendered_child_count, st.render_step = "NO", 0.25, 250, 2
-    st.child_length_threshold = 0  # el modelo deja 10 % de hebras largas: se ven como pelos erizados
+def es_tuerta_der(arm):
+    return arm.get("tuerta_R", 0.0) > 0.5
 
-    for slot in cuerpo.material_slots:
-        if slot.material and slot.material.name.startswith("hair"):
-            slot.material = pelo(f"Pelo {nombre}", oscuro, claro, manchas=manchas)
-        elif slot.material and slot.material.name.startswith("skin"):
-            slot.material = pelo(f"Piel {nombre}", oscuro, claro, piel=True, manchas=manchas)
-    bigotes(cuerpo, tuple((c + 0.15) / 2 for c in claro))  # más claros que el pelaje, sin llegar a blanco: al sol brillan solos
-    piel = tuple((o + c) / 2 for o, c in zip(oscuro, claro))  # tono medio: con el más oscuro, el ojo cerrado parece una cuenta
-    parpado(ojo_izq, piel, iris, abrir_en=SUSTO)
-    if tuerta:
-        parpado(ojo_der, piel, iris, abrir_en=None, linea=(0.32, 0.16, 0.14))  # cicatriz
-    else:
-        parpado(ojo_der, piel, iris, abrir_en=SUSTO)
 
+def fijar_ojos(arm, blink=None, squint=None, wide=None, pupila=None):
+    """Configura los ojos respetando el ojo derecho cerrado de Café (`tuerta_R = 1.0`)."""
+    tuerta = es_tuerta_der(arm)
+    if blink is not None:
+        arm["blink_L"] = float(blink)
+        arm["blink_R"] = 0.0 if tuerta else float(blink)
+    if squint is not None:
+        arm["squint_L"] = float(squint)
+        arm["squint_R"] = 0.0 if tuerta else float(squint)
+    if wide is not None:
+        arm["wide_eyes"] = float(wide)
+    if pupila is not None:
+        arm["pupil_dilation"] = float(pupila)
+    arm.update_tag()
+
+
+def gata(nombre, preset, donde, giro, fase, lado, altura=0, cantidad_pelo=48000, hornear=False, semilla=42,
+         contextura=0.0, largo_pelo=1.0):
+    """Agrega una instancia del modelo genérico de gato dormida en esfinge sobre el sofá o piso."""
+    col = bpy.data.collections.new(f"Gata_{nombre}")
+    bpy.context.scene.collection.children.link(col)
+    datos = crear_gato(
+        coleccion=col,
+        nombre=nombre,
+        preset=preset,
+        cantidad_pelo=cantidad_pelo,
+        largo_pelo=largo_pelo,
+        contextura=contextura,
+        hornear_acciones=hornear,
+        semilla=semilla,
+    )
+    arm = datos["armature"]
+    arm.name = nombre
+    GATAS_DATA[nombre] = datos
+
+    # Desactivar temporalmente Hair Curves mientras armamos las poses de la escena 1
+    for obj_h in (datos["pelaje"], datos["bigotes"]):
+        for m in obj_h.modifiers:
+            m.show_viewport = False
+
+    ubicar(arm, donde[0], donde[1], altura, giro)
+    GP.pose_esfinge(arm, lado=lado, dormido=True)
+    cola_enroscada_piso(arm, lado)
+    retraer_garras(arm)
+    fijar_ojos(arm, blink=1.0, squint=0.0, wide=0.0, pupila=0.25)
+    clave(arm, 1)
+    clave(arm, SUSTO)
+
+    # Susto en SUSTO: levantan la cabeza de golpe con ojos abiertos y pupilas dilatadas
+    GP.pose_esfinge(arm, lado=lado, dormido=False)
+    cola_enroscada_piso(arm, lado)
+    retraer_garras(arm)
+    fijar_ojos(arm, blink=0.0, squint=0.0, wide=0.65, pupila=0.95)
+    arm["whiskers_mood"] = 0.65
+    clave(arm, SUSTO + 5)
+
+    respiracion(arm, fase)
+
+    for obj_h in (datos["pelaje"], datos["bigotes"]):
+        for m in obj_h.modifiers:
+            m.show_viewport = True
     bpy.context.view_layer.update()
-    dormir(arm, lado)
-    fc = arm.pose.bones["Spine_controller_1"].driver_add("location", 1)  # respira: el eje y del hueso es el z del mundo
-    fc.driver.expression = f"0.12 * sin(frame / 14 + {fase})"
-    susto(arm)
     return arm
-
-
-PISO = SUELO + AGACHE  # z del piso en el espacio del armature, con el cuerpo ya bajado
-
-
-def poner(arm, hueso, pos, girar=None):
-    """Lleva un hueso raíz a una posición del espacio del armature (unidades del modelo) y lo gira
-    sobre sus ejes locales."""
-    pb = arm.pose.bones[hueso]
-    m = pb.matrix.copy()
-    if girar:
-        m = m @ Euler([math.radians(g) for g in girar]).to_matrix().to_4x4()
-    m.translation = Vector(pos)
-    pb.matrix = m
-    bpy.context.view_layer.update()
 
 
 def girar_mundo(arm, hueso, eje, grados):
@@ -588,251 +613,15 @@ def apuntar(arm, hueso, direccion):
     bpy.context.view_layer.update()
 
 
-def dormir(arm, lado):
-    """Esfinge dormida. El cuerpo ya bajó AGACHE: el pecho y el vientre tocan el piso.
-    - Delanteras: muñeca (Knee_front_IK) en el piso delante del hombro, así el codo se dobla hacia
-      atrás y abajo; la pata un poco más adelante.
-    - Traseras: corvejón (Knee_back_IK) atrás en el piso y la pata adelante, al costado.
-    - La IK de cada pata (cadena 3) pelea con la de la muñeca o el corvejón (cadena 2): se deja en
-      cadena 1, para que solo oriente el pie.
-    - Cuello y cabeza en FK: la IK del cuello y sus dos Copy Rotation dejaban Neck.002 inclinado 68°,
-      y como las orejas cuelgan de él, quedaban aplastadas hacia adelante. Neck.002 conserva su
-      orientación de reposo; el cuello se acuesta para bajar la cabeza.
-    - Cola en FK (su IK tiene ciclos de dependencia): baja al piso y rodea el costado `lado` (+1 o -1)."""
-    pb = arm.pose.bones
-    for s in (1, -1):
-        sufijo = "L" if s > 0 else "R"
-        for hueso, objetivo in (("Foot_front_L2" if s > 0 else "Foot_front_L2.002", None), ("Foot_Back_L" if s > 0 else "Foot_Back_R", None)):
-            next(c for c in pb[hueso].constraints if c.type == "IK").chain_count = 1
-        poner(arm, f"Knee_front_IK_{sufijo}", (s * 0.6, -2.55, PISO + 0.15))
-        poner(arm, f"Foot_front_IK_{sufijo}", (s * 0.5, -3.1, PISO + 0.05))
-        poner(arm, f"Knee_back_IK_{sufijo}", (s * 0.95, 3.85, PISO + 0.2))
-        poner(arm, f"Foot_Back_IK_{sufijo}", (s * 1.0, 2.1, PISO + 0.05))
-    for c in pb["Neck.002"].constraints:
-        c.mute = True
-    reposo = arm.data.bones["Neck.002"]
-    for hueso, direccion in (("Neck", (0, -0.95, 0.1)), ("Neck.001", (0, -0.97, 0.05)),
-                             ("Neck.002", reposo.tail_local - reposo.head_local), ("Head", (0, -0.45, -0.89))):
-        apuntar(arm, hueso, direccion)
-
-    pb["Tail"].constraints[0].mute = pb["Tail.007"].constraints[0].mute = True
-    camino = [(0, 0.3, -0.95), (0.2, 0.5, -0.85), (0.5, 0.6, -0.6), (0.85, 0.3, -0.4),
-              (0.95, -0.3, 0), (0.7, -0.7, 0), (0.4, -0.9, 0), (0.15, -1, 0)]
-    for i, (x, y, z) in enumerate(camino):
-        apuntar(arm, "Tail" if i == 0 else f"Tail.00{i}", (lado * x, y, z))
-
-
-def susto(arm):
-    """En SUSTO el cuello y la cabeza vuelven de golpe (5 cuadros) a su pose de reposo: alerta."""
-    huesos = [arm.pose.bones[n] for n in ("Neck", "Neck.001", "Neck.002", "Head")]
-    for pb in huesos:
-        pb.keyframe_insert("rotation_quaternion", frame=SUSTO)
-        pb.rotation_quaternion = (1, 0, 0, 0)
-        pb.keyframe_insert("rotation_quaternion", frame=SUSTO + 5)
-
-
 def oreja(arm, frame):
     """Dos tics rápidos de la oreja izquierda, como cuando un gato dormido oye algo."""
-    pb = arm.pose.bones["Ear"]
-    reposo = pb.rotation_quaternion.copy()
-    giro = Euler((math.radians(-28), 0, math.radians(12))).to_quaternion()
-    for dt, q in ((0, reposo), (3, giro), (7, reposo), (11, giro), (14, reposo)):
+    bpy.context.scene.frame_set(frame)
+    pb = arm.pose.bones["ear_base.L"]
+    reposo_q = pb.rotation_quaternion.copy()
+    giro = reposo_q @ Euler((math.radians(-22), math.radians(32), math.radians(-14)), "XYZ").to_quaternion()
+    for dt, q in ((0, reposo_q), (3, giro), (7, reposo_q), (11, giro), (14, reposo_q)):
         pb.rotation_quaternion = q
         pb.keyframe_insert("rotation_quaternion", frame=frame + dt)
-
-
-GROSOR_BIGOTE = 0.00014  # diámetro en la raíz, en metros
-
-
-def bigotes(cuerpo, rgb):
-    """El modelo no trae bigotes, y en un primer plano son lo que más dice "gato". Salen de las
-    almohadillas del hocico, a los lados de la nariz (la caja está medida en la malla en reposo, que
-    mira a -y), en la dirección de la normal: hacia afuera y un poco adelante. Miden unos 6 cm.
-    El largo de un pelo sin peinar se mide en el mundo, como el grosor: va multiplicado por ESCALA.
-    Sin use_advanced_hair: con él, el largo sale de la velocidad de emisión e ignora hair_length."""
-    g = cuerpo.vertex_groups.new(name="bigotes")
-    g.add([v.index for v in cuerpo.data.vertices
-           if 0.35 < abs(v.co.x) < 0.85 and -4.6 < v.co.y < -3.95 and 2.4 < v.co.z < 2.8], 1.0, "REPLACE")
-    m = color(f"Bigote {cuerpo.name}", (*rgb, 1), 0.6)
-    # La forma STRAND dibuja cada hebra de al menos un píxel (sin eso el pelaje no se ve), y un bigote
-    # real cubre menos: al sol parecían palillos. Su opacidad es la fracción de píxel que cubre en el
-    # plano activo, que camaras() anima en la propiedad "bigotes" de la escena.
-    nt = m.node_tree
-    cubre = nt.nodes.new("ShaderNodeAttribute")
-    cubre.attribute_type, cubre.attribute_name = "VIEW_LAYER", "bigotes"
-    mezcla = nt.nodes.new("ShaderNodeMixShader")
-    nt.links.new(cubre.outputs["Fac"], mezcla.inputs["Fac"])
-    nt.links.new(nt.nodes.new("ShaderNodeBsdfTransparent").outputs["BSDF"], mezcla.inputs[1])
-    nt.links.new(nt.nodes["Principled BSDF"].outputs["BSDF"], mezcla.inputs[2])
-    nt.links.new(mezcla.outputs["Shader"], nt.nodes["Material Output"].inputs["Surface"])
-    if "bigotes" not in bpy.context.scene:  # en los scripts de prueba, sin cámaras(): opacos
-        bpy.context.scene["bigotes"] = 1.0
-    cuerpo.data.materials.append(m)
-    ps = cuerpo.modifiers.new("Bigotes", "PARTICLE_SYSTEM").particle_system
-    ps.vertex_group_density = g.name
-    st = ps.settings
-    st.type, st.count, st.hair_length = "HAIR", 24, 1.0 * ESCALA
-    st.root_radius, st.tip_radius, st.radius_scale = GROSOR_BIGOTE / (0.02 * ESCALA), 0.02, 0.01 * ESCALA
-    st.material = len(cuerpo.material_slots)
-    # Rectos y paralelos parecen pajillas. Una hija por hebra, en su raíz, que se curva un cuarto de
-    # onda (la punta cae) y con la punta desviada al azar, para que el abanico no sea parejo.
-    st.child_type, st.child_percent, st.rendered_child_count, st.child_radius = "SIMPLE", 1, 1, 0
-    st.kink, st.kink_frequency, st.kink_amplitude, st.kink_axis = "WAVE", 0.25, -0.12 * ESCALA, "Z"
-    st.kink_amplitude_random = 0.5
-    st.roughness_endpoint = 0.12 * ESCALA
-
-
-def pelo(nombre, oscuro, claro, piel=False, manchas=True):
-    """Pelaje para EEVEE: el material original usa Hair BSDF, que solo existe en Cycles. Toma las
-    manchas de la textura del modelo, las lleva a la gama oscuro-claro con un moteado fino, oscurece
-    la raíz de cada hebra para dar volumen y varía el tono de hebra en hebra. Con piel=True es la piel
-    bajo el pelo: de tono medio y sin brillo, así lo que se ve entre las hebras no parece arcilla
-    (con brillo) ni manchas negras (oscura como la raíz)."""
-    m = bpy.data.materials.new(nombre)
-    nt = m.node_tree
-    bsdf = nt.nodes["Principled BSDF"]
-    bsdf.inputs["Roughness"].default_value = 0.9 if piel else 0.65  # más brillo vuelve gris a la gata negra
-    # Sin especular: cambia con la dirección del peinado, y aun con 0.08 a Negra le salían manchas
-    # grises de borde duro al sol. El brillo del pelo queda en el sheen.
-    bsdf.inputs["Specular IOR Level"].default_value = 0
-    bsdf.inputs["Sheen Weight"].default_value = 0 if piel else 0.3  # brillo aterciopelado en el borde: se lee como pelo
-    # Teñido con el color claro del pelaje: blanco, ese brillo dejaba gris a Negra bajo el sol.
-    bsdf.inputs["Sheen Tint"].default_value = (*(min(1.0, c * 3) for c in claro), 1)
-    tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = next(i for i in bpy.data.images if i.filepath.endswith("cat_texture_new.png"))
-    gris = nt.nodes.new("ShaderNodeRGBToBW")
-    nt.links.new(tex.outputs["Color"], gris.inputs["Color"])
-    ruido = nt.nodes.new("ShaderNodeTexNoise")
-    ruido.inputs["Scale"].default_value = 80
-    nt.links.new(nt.nodes.new("ShaderNodeUVMap").outputs["UV"], ruido.inputs["Vector"])
-    moteado = nt.nodes.new("ShaderNodeMix")
-    moteado.inputs["Factor"].default_value = 0.35
-    if manchas:
-        nt.links.new(gris.outputs["Val"], moteado.inputs["A"])
-    else:  # gata de un color: al sol, las manchas de la textura se ven aunque la gama sea casi negra
-        moteado.inputs["A"].default_value = 0.5
-    nt.links.new(ruido.outputs["Fac"], moteado.inputs["B"])
-    rampa = nt.nodes.new("ShaderNodeValToRGB")
-    rampa.color_ramp.elements[0].color, rampa.color_ramp.elements[1].color = (*oscuro, 1), (*claro, 1)
-    nt.links.new(moteado.outputs["Result"], rampa.inputs["Fac"])
-    info = nt.nodes.new("ShaderNodeHairInfo")  # en la piel (malla) da 0: queda como la raíz, oscura
-    raiz = nt.nodes.new("ShaderNodeMapRange")  # intercepto 0 (raíz) -> 0.45, 1 (punta) -> 1
-    raiz.inputs["To Min"].default_value = 0.45
-    nt.links.new(info.outputs["Intercept"], raiz.inputs["Value"])
-    azar = nt.nodes.new("ShaderNodeMapRange")  # cada hebra ±30 %: sin esto el pelo peinado se ve liso
-    azar.inputs["To Min"].default_value, azar.inputs["To Max"].default_value = 0.7, 1.3
-    nt.links.new(info.outputs["Random"], azar.inputs["Value"])
-    brillo = nt.nodes.new("ShaderNodeMath")
-    brillo.operation = "MULTIPLY"
-    nt.links.new(raiz.outputs["Result"], brillo.inputs[0])
-    nt.links.new(azar.outputs["Result"], brillo.inputs[1])
-    color_final = nt.nodes.new("ShaderNodeVectorMath")
-    color_final.operation = "SCALE"
-    nt.links.new(rampa.outputs["Color"], color_final.inputs[0])
-    if piel:  # se ve entre las hebras ralas de la cara, las patas y los hombros: oscura como la raíz, salía en manchas negras
-        color_final.inputs["Scale"].default_value = 0.6
-    else:
-        nt.links.new(brillo.outputs["Value"], color_final.inputs["Scale"])
-    nt.links.new(color_final.outputs["Vector"], bsdf.inputs["Base Color"])
-    return m
-
-
-def parpado(ojo, piel, iris, abrir_en, linea=(0.004, 0.003, 0.003)):
-    """El modelo no trae párpados y su ojo se ve pálido en EEVEE. Se reemplaza por dos capas sobre el
-    globo ocular: un párpado cerrado (piel del color del pelo, con la línea del cierre al medio) y un
-    ojo propio (iris con pupila dilatada por el susto, húmedo). Con abrir_en, el párpado se funde al
-    ojo en ese frame. Las coordenadas Generated van de 0 a 1 en el globo, pero sus ejes no siguen al
-    modelo (el frente es +z local, no -y): el eje de la pupila se calcula desde el armature."""
-    m = bpy.data.materials.new(f"Ojo {ojo.name}")
-    ojo.data.materials.clear()
-    ojo.data.materials.append(m)
-    nt = m.node_tree
-    nt.nodes.remove(nt.nodes["Principled BSDF"])
-    salida = nt.nodes["Material Output"]
-
-    def nodo(tipo, **entradas):
-        n = nt.nodes.new(tipo)
-        for k, v in entradas.items():
-            if k in n.inputs:
-                n.inputs[k].default_value = v
-            else:
-                setattr(n, k, v)
-        return n
-
-    # Hacia dónde mira el ojo, en los ejes del globo: adelante del gato (-y) y un poco hacia afuera.
-    rel = ojo.matrix_parent_inverse @ ojo.matrix_basis  # el globo en el espacio del armature
-    frente = rel.inverted().to_3x3() @ Vector((0.15 if rel.translation.x > 0 else -0.15, -1, 0))
-    centro = nodo("ShaderNodeVectorMath", operation="SUBTRACT")
-    nt.links.new(nodo("ShaderNodeTexCoord").outputs["Generated"], centro.inputs[0])
-    centro.inputs[1].default_value = (0.5, 0.5, 0.5)
-    eje = nodo("ShaderNodeVectorMath", operation="CROSS_PRODUCT")  # su largo: distancia al eje de la mirada
-    nt.links.new(centro.outputs["Vector"], eje.inputs[0])
-    eje.inputs[1].default_value = frente.normalized()
-    radio = nodo("ShaderNodeVectorMath", operation="LENGTH")
-    nt.links.new(eje.outputs["Vector"], radio.inputs[0])
-
-    # Ojo: iris con anillo exterior más oscuro y pupila redonda y grande.
-    rampa = nodo("ShaderNodeValToRGB")
-    e = rampa.color_ramp.elements
-    e[0].position, e[0].color = 0.0, (0, 0, 0, 1)
-    e[1].position, e[1].color = 0.46, (iris[0] * 0.35, iris[1] * 0.35, iris[2] * 0.35, 1)
-    for pos, c in ((0.2, (0, 0, 0, 1)), (0.215, (*iris, 1)), (0.38, (iris[0] * 0.8, iris[1] * 0.8, iris[2] * 0.8, 1))):
-        el = rampa.color_ramp.elements.new(pos)
-        el.color = c
-    nt.links.new(radio.outputs["Value"], rampa.inputs["Fac"])
-    globo = nodo("ShaderNodeBsdfPrincipled", Roughness=0.04, **{"Coat Weight": 1.0, "Coat Roughness": 0.02})
-    nt.links.new(rampa.outputs["Color"], globo.inputs["Base Color"])
-
-    # Párpado cerrado. La línea del cierre va donde la normal (en el mundo) es horizontal: el ecuador
-    # del globo visto de frente. No depende de los ejes con que se modeló la esfera.
-    normal = nodo("ShaderNodeSeparateXYZ")
-    nt.links.new(nodo("ShaderNodeNewGeometry").outputs["Normal"], normal.inputs["Vector"])
-    cerca = nodo("ShaderNodeMath", operation="ADD")
-    cerca.inputs[1].default_value = 0.1  # la línea va un poco bajo el centro
-    nt.links.new(normal.outputs["Z"], cerca.inputs[0])
-    dist = nodo("ShaderNodeMath", operation="ABSOLUTE")
-    nt.links.new(cerca.outputs["Value"], dist.inputs[0])
-    # Más oscuro junto a la línea (el pliegue) y, lejos, el tono del pelo que rodea al ojo, que se ve
-    # más oscuro que el pelaje medio por la sombra de las hebras.
-    pliegue = nodo("ShaderNodeValToRGB")
-    e = pliegue.color_ramp.elements
-    e[0].position, e[0].color = 0.0, (*linea, 1)
-    e[1].position, e[1].color = 0.35, (*(c * 0.6 for c in piel), 1)
-    for pos, c in ((0.06, (*linea, 1)), (0.11, (*(c * 0.35 for c in piel), 1))):
-        pliegue.color_ramp.elements.new(pos).color = c
-    nt.links.new(dist.outputs["Value"], pliegue.inputs["Fac"])
-    # Sin especular, como el pelo: con el de fábrica, el párpado de Negra parecía un ojo nublado.
-    tapa = nodo("ShaderNodeBsdfPrincipled", Roughness=0.95, **{"Specular IOR Level": 0.0})
-    nt.links.new(pliegue.outputs["Color"], tapa.inputs["Base Color"])
-    vello = nodo("ShaderNodeTexNoise", Scale=260.0, Detail=10.0)  # relieve de pelo corto sobre el párpado
-    relieve = nodo("ShaderNodeBump", Strength=0.9)
-    nt.links.new(vello.outputs["Fac"], relieve.inputs["Height"])
-    nt.links.new(relieve.outputs["Normal"], tapa.inputs["Normal"])
-
-    abierto = nodo("ShaderNodeValue")
-    abierto.outputs[0].default_value = 0
-    # Párpado de arriba, para entrecerrar el ojo: tapa donde la normal z supera "entrecerrar" (con 2,
-    # nada).
-    umbral = nodo("ShaderNodeValue")
-    umbral.name = "entrecerrar"
-    umbral.outputs[0].default_value = 2.0
-    sobre = nodo("ShaderNodeMath", operation="SUBTRACT")
-    nt.links.new(normal.outputs["Z"], sobre.inputs[0])
-    nt.links.new(umbral.outputs[0], sobre.inputs[1])
-    descubierto = nodo("ShaderNodeMapRange", **{"From Min": -0.03, "From Max": 0.03, "To Min": 1.0, "To Max": 0.0})
-    nt.links.new(sobre.outputs["Value"], descubierto.inputs["Value"])
-    visible = nodo("ShaderNodeMath", operation="MULTIPLY")
-    nt.links.new(abierto.outputs[0], visible.inputs[0])
-    nt.links.new(descubierto.outputs["Result"], visible.inputs[1])
-    mezcla = nodo("ShaderNodeMixShader")
-    nt.links.new(visible.outputs["Value"], mezcla.inputs["Fac"])
-    nt.links.new(tapa.outputs["BSDF"], mezcla.inputs[1])
-    nt.links.new(globo.outputs["BSDF"], mezcla.inputs[2])
-    nt.links.new(mezcla.outputs["Shader"], salida.inputs["Surface"])
-    if abrir_en:
-        abierto.outputs[0].keyframe_insert("default_value", frame=abrir_en)
-        abierto.outputs[0].default_value = 1
-        abierto.outputs[0].keyframe_insert("default_value", frame=abrir_en + 3)
 
 
 def color(nombre, rgb, rugosidad, metal=0):
@@ -877,7 +666,7 @@ SOFA = 0.392  # altura del asiento del sofá
 INODORO = Vector((4.12, -0.75))  # el estanque contra el muro x = 4.4; la taza mira a -x
 NEGRA_BANO, CAFE_BANO = (3.98, -1.22), (4.12, -1.52)  # detrás del inodoro, mirando a la puerta
 BISAGRA = Vector((X0 + 0.03, PUERTA[1]))  # bisagra de la puerta principal
-PUSH_R = {"Negra": 0.48, "Café": 0.24}  # a qué distancia de la bisagra empuja cada una
+PUSH_R = {"Negra": 0.56, "Café": 0.28}  # a qué distancia de la bisagra empuja cada una en dos patas
 SENTADAS = {"Negra": (-1.95, 0.62), "Café": (-1.95, 0.88)}  # frente a la puerta, ya cerrada
 CIERRE = (1575, 1650)  # la puerta pasa de 92° a 0°
 
@@ -957,7 +746,9 @@ def bano():
 
 
 def hornear_bano(s, sonda):
-    """La sonda del baño se hornea en la escena 3 (con el living atenuado), sin tocar la del living."""
+    """La sonda del baño se hornea en la escena 3 (solo en EEVEE)."""
+    if s.render.engine != "BLENDER_EEVEE":
+        return
     s.frame_set(700)
     for o in bpy.context.view_layer.objects:
         o.select_set(False)
@@ -968,7 +759,7 @@ def hornear_bano(s, sonda):
 
 # --- el dragón ---------------------------------------------------------------------------------
 
-DRAGON_ESCALA = 0.65  # la cabeza mide ~70 cm y apenas pasa por la puerta de 90 cm
+DRAGON_ESCALA = 0.85  # cabeza ~64 cm y cornamenta ~57 cm: pasa limpia por la puerta de 90 cm
 
 
 def ocultar(objetos, desde=None, hasta=None):
@@ -986,38 +777,35 @@ def ocultar(objetos, desde=None, hasta=None):
             o.keyframe_insert("hide_render", frame=hasta + 1)
 
 
-def dragon_en_pasillo():
-    """El dragón, en el pasillo y mirando a la puerta (+x). No cabe: el cuerpo queda en el pasillo y
-    solo entran el cuello, que se estira, y la cabeza. Está oculto en la escena 1 (allí es solo una sombra)
-    y desde que se va."""
-    arm, cuerpo = dragon(accion=None)
+def dragon_en_pasillo(cantidad_melena=11000, preset=DRAGON_PRESET):
+    """El Dragón Chino, en el pasillo y mirando a la puerta (+x). Su cuerpo queda en el pasillo y
+    solo entran el cuello serpentino (IK + stretch), la cabeza, melena y bigotes. Oculto en escena 1
+    (allí es solo sombra) y después de irse."""
+    col = bpy.data.collections.new("Dragon_Chino")
+    bpy.context.scene.collection.children.link(col)
+    datos = dragon(preset=preset, cantidad_melena=cantidad_melena, con_efectos=True, coleccion=col)
+    arm = datos["armature"]
     arm.scale = (DRAGON_ESCALA,) * 3
-    arm.rotation_mode = "XYZ"  # viene en cuaterniones: sin esto, rotation_euler no hace nada
-    arm.rotation_euler.z = math.radians(90)
-    arm.location = (-5.6, 0.65, 0)
-    for n in ("Neck0", "Neck1", "Neck2", "Neck3"):
-        # El IK del cuello puede estirarlo para alcanzar la cabeza: así llega al sofá sin que el cuerpo
-        # entre al living. Escalar los huesos no sirve: el IK no lo considera y se pasa del objetivo.
-        arm.pose.bones[n].ik_stretch = 0.5
-    arm.data.bones["Head"].inherit_scale = "NONE"  # el cuello se estira; la cabeza no
-    # En reposo las manos quedan 1,7 m delante del origen, más adelante que el cuello: entrarían al
-    # living. Van al piso bajo el pecho.
-    for nombre, x in (("LeftHandTarget", 0.55), ("RightHandTarget", -0.55)):
-        pb = arm.pose.bones[nombre]
-        pb.matrix = Matrix.Translation((x, -0.6, 0.05)) @ arm.data.bones[nombre].matrix_local.to_3x3().to_4x4()
-    # Solo se ven la cabeza y el cuello. El resto de la malla se recorta: al estirarse el cuello, los
-    # hombros y brazos (que tienen algo de peso en sus huesos) se asomaban por la puerta.
-    grupos = cuerpo.vertex_groups
-    minimo = {grupos[n].index: 0.05 for n in ("Neck0", "Neck1", "Neck2", "Neck3", "Head", "Jaw", "Teeth")}
-    for n in ("UpperBack", "LowerBack"):  # del tronco, solo lo suyo: si no, cuelgan jirones de alas
-        minimo[grupos[n].index] = 0.5
-    visible = grupos.new(name="visible")
-    visible.add([v.index for v in cuerpo.data.vertices if any(g.weight > minimo.get(g.group, 2) for g in v.groups)], 1.0, "REPLACE")
-    cuerpo.modifiers.new("Solo cabeza y cuello", "MASK").vertex_group = "visible"
-    ojos = [o for o in bpy.data.objects if o.name.startswith("Ojo dragón")]
-    ocultar([cuerpo, *ojos], desde=421, hasta=1560)
+    arm.rotation_mode = "XYZ"
+    arm.rotation_euler.z = math.radians(90)  # local -Y -> mundo +X (hacia el living)
+    arm.location = (-5.3, 0.65, 0.0)
+    DP.reset_pose(arm)
+    arm["head_ik_influence"] = 1.0
+    arm["neck_stretch"] = 0.55
+    arm["eye_track_influence"] = 0.0  # los ojos miran donde apunta la cabeza (más limpio con IK)
+    arm["pupil_dilation"] = 0.30
+    # Recoger suavemente las manitos delanteras en el pasillo para que solo entren cuello y cabeza
+    for suf, signo in ((".L", 1.0), (".R", -1.0)):
+        arm[f"ik_arm_{suf[1]}"] = 0.0
+        arm.pose.bones[f"upper_arm{suf}"].rotation_euler = (math.radians(-35.0), 0.0, math.radians(-18.0 * signo))
+        arm.pose.bones[f"forearm{suf}"].rotation_euler = (math.radians(38.0), 0.0, 0.0)
+    # Sutil onda natural en la cola/tronco para que la silueta en el pasillo se sienta orgánica
+    for i, gz in enumerate((2, 3, 2, 0, -2, -3, -2, 0), start=1):
+        arm.pose.bones[f"spine_{i:02d}"].rotation_euler.z = math.radians(gz)
+    ocultar(objetos_dragon(datos), desde=421, hasta=1560)
     ocultar([bpy.data.objects["sombra del dragón"]], hasta=420)
-    return arm
+    bpy.context.view_layer.update()
+    return datos
 
 
 def mira(yaw, pitch=0):
@@ -1026,92 +814,146 @@ def mira(yaw, pitch=0):
     return Vector((math.cos(p) * math.cos(y), math.cos(p) * math.sin(y), math.sin(p)))
 
 
-def cabeza_dragon(arm, f, punto, direccion, boca=0):
-    """Lleva HeadTarget (que arrastra el cuello por IK y le da su giro a la cabeza) a `punto` del
-    mundo, con la cabeza mirando a `direccion`, y abre la mandíbula `boca` grados. Clave en f."""
+def cabeza_dragon(arm, f, punto, direccion, boca=0, snarl=0.0, brow_angry=0.0, brow_curious=0.0, pupil=0.30):
+    """Lleva `ctrl_head_target` (IK de 7 vértebras + rotación de `head`) a `punto` del mundo con la
+    cabeza mirando a `direccion`, abre la mandíbula `boca` grados y ondula los bigotes. Clave en f."""
     bpy.context.scene.frame_set(f)  # el cuerpo se mueve: el espacio del armature depende del cuadro
-    pb, hueso = arm.pose.bones["HeadTarget"], arm.data.bones["HeadTarget"]
+    pb = arm.pose.bones["ctrl_head_target"]
     inv = arm.matrix_world.inverted()
-    reposo = hueso.matrix_local.to_3x3().normalized()
-    d = (inv.to_3x3() @ Vector(direccion)).normalized()
-    giro = reposo.col[1].normalized().rotation_difference(d).to_matrix() @ reposo
-    pb.matrix = Matrix.Translation(inv @ Vector(punto)) @ giro.to_4x4()
+    d_loc = (inv.to_3x3() @ Vector(direccion)).normalized()
+    q = d_loc.to_track_quat("Y", "Z")  # +Y local del hueso apunta a `direccion`, +Z arriba
+    pb.matrix = Matrix.Translation(inv @ Vector(punto)) @ q.to_matrix().to_4x4()
     pb.keyframe_insert("location", frame=f)
-    pb.keyframe_insert("rotation_quaternion", frame=f)
-    mandibula = arm.pose.bones["Jaw"]
-    mandibula.rotation_quaternion = Euler((math.radians(boca), 0, 0)).to_quaternion()
-    mandibula.keyframe_insert("rotation_quaternion", frame=f)
+    pb.keyframe_insert("rotation_euler", frame=f)
+
+    DP.abrir_boca(arm, boca, snarl=snarl)
+    mandibula = arm.pose.bones["jaw"]
+    mandibula.keyframe_insert("rotation_euler", frame=f)
+
+    # Bigotes largos (lóngxū): barridos ligeramente hacia atrás en la pelea (4C) para despejar el hocico
+    DP.ondular_bigotes(arm, fase=f * 0.08, amplitud_deg=9.0 + 0.2 * boca)
+    barrido = math.radians(-28.0) if 1060 <= f <= 1115 else 0.0
+    for suf, signo in ((".L", 1.0), (".R", -1.0)):
+        if barrido:
+            arm.pose.bones[f"whisker_01{suf}"].rotation_euler.z += barrido * signo
+            arm.pose.bones[f"whisker_02{suf}"].rotation_euler.z += barrido * 0.5 * signo
+        for k in range(1, 6):
+            arm.pose.bones[f"whisker_{k:02d}{suf}"].keyframe_insert("rotation_euler", frame=f)
+
+    for prop, val in (
+        ("snarl_roar", snarl),
+        ("brow_angry", brow_angry),
+        ("brow_curious", brow_curious),
+        ("pupil_dilation", pupil),
+    ):
+        arm[prop] = float(val)
+        arm.keyframe_insert(f'["{prop}"]', frame=f)
 
 
-def parpadeo(f):
-    """El dragón cierra los ojos (aplana el globo en su eje vertical) en f, f+2 y los abre en f+5."""
-    for o in (bpy.data.objects["Ojo dragón izq"], bpy.data.objects["Ojo dragón der"]):
-        for df, k in ((-1, 1), (2, 0.06), (3, 0.06), (6, 1)):
-            o.scale = (1, k, 1)
-            o.keyframe_insert("scale", frame=f + df)
+def parpadeo(arm, f, nictitante=False):
+    """Parpadeo real con párpados topológicos del dragón (y membrana nictitante opcional)."""
+    for df, k in ((-1, 0.0), (2, 1.0), (3, 1.0), (6, 0.0)):
+        for prop in ("blink_L", "blink_R"):
+            arm[prop] = k
+            arm.keyframe_insert(f'["{prop}"]', frame=f + df)
+    if nictitante:
+        for df, k in ((-1, 0.0), (2, 0.9), (4, 0.9), (7, 0.0)):
+            for prop in ("nictitating_L", "nictitating_R"):
+                arm[prop] = k
+                arm.keyframe_insert(f'["{prop}"]', frame=f + df)
 
 
 def animar_dragon(arm):
     """La cabeza entra, busca, olfatea el sofá, recibe a las gatas, estornuda y se va."""
-    for f, lx in ((421, -5.6), (440, -5.2), (470, -4.5), (480, -4.4), (540, -4.2), (610, -3.9),
-                  (1380, -3.9), (1500, -4.4), (1530, -5.0), (1555, -6.2)):
+    # El tronco y las manitos quedan siempre dentro del pasillo detrás del muro (x < -2.74 m)
+    for f, lx in ((421, -5.3), (440, -4.9), (470, -4.55), (480, -4.35), (540, -4.20), (610, -4.05),
+                  (1380, -4.05), (1500, -4.55), (1530, -5.1), (1555, -6.0)):
         arm.location.x = lx
         arm.keyframe_insert("location", index=0, frame=f)
-    claves = [
+
+    # Respiración sutil del tórax durante toda su estancia
+    br = arm.pose.bones["breathing"]
+    for f in range(421, 1561, 15):
+        inh = 0.5 + 0.5 * math.sin((f - 421) * 2.0 * math.pi / 72.0)
+        br.scale = (1.0 + 0.06 * inh, 1.0 + 0.03 * inh, 1.0 + 0.06 * inh)
+        br.keyframe_insert("scale", frame=f)
+
+    claves_cab = [
+        # (frame, punto, direccion, boca, snarl, brow_angry, brow_curious, pupil)
         # escena 2: entra por el pasillo, asoma, busca, ve a las gatas y olfatea el sofá
-        (421, (-3.5, 0.65, 1.25), mira(0, -10), 0), (440, (-3.0, 0.63, 1.2), mira(0, -10), 0),
-        (470, (-2.2, 0.62, 1.1), mira(3, -12), 4), (480, (-2.0, 0.6, 1.05), mira(5, -12), 0),
-        (495, (-1.95, 0.62, 1.0), mira(28, -12), 0), (510, (-1.95, 0.6, 1.0), mira(-22, -14), 0),
-        (525, (-1.92, 0.62, 0.98), mira(18, -15), 0), (540, (-1.8, 0.7, 0.85), mira(25, -20), 10),
-        (560, (-1.72, 0.6, 0.8), mira(-12, -18), 0), (590, (-1.7, 0.55, 0.78), mira(-32, -16), 0),
-        (610, (-1.6, 0.92, 0.65), mira(30, -20), 0), (620, (-1.52, 0.95, 0.6), mira(32, -24), 3),
-        (628, (-1.58, 0.92, 0.63), mira(30, -20), 0), (636, (-1.5, 0.98, 0.58), mira(35, -25), 3),
-        (644, (-1.56, 0.94, 0.62), mira(30, -20), 0), (655, (-1.5, 0.97, 0.6), mira(35, -22), 0),
+        (421, (-3.4, 0.65, 1.25), mira(0, -10), 0, 0.0, 0.0, 0.4, 0.35),
+        (440, (-2.9, 0.63, 1.20), mira(0, -10), 0, 0.0, 0.0, 0.5, 0.35),
+        (470, (-2.2, 0.62, 1.10), mira(3, -12), 5, 0.1, 0.0, 0.6, 0.35),
+        (480, (-2.0, 0.60, 1.05), mira(5, -12), 0, 0.0, 0.0, 0.7, 0.30),
+        (486, (-1.95, 0.65, 1.02), mira(36, -8), 0, 0.0, 0.0, 0.8, 0.28),
+        (500, (-1.92, 0.60, 1.00), mira(0, -14), 0, 0.0, 0.0, 0.8, 0.25),
+        (513, (-1.94, 0.55, 0.98), mira(-38, -15), 0, 0.0, 0.0, 0.7, 0.25),
+        (525, (-1.88, 0.66, 0.94), mira(26, -20), 4, 0.1, 0.1, 0.6, 0.42),
+        (540, (-1.80, 0.70, 0.85), mira(25, -20), 12, 0.2, 0.2, 0.5, 0.40),
+        (560, (-1.72, 0.60, 0.80), mira(-12, -18), 0, 0.0, 0.0, 0.6, 0.35),
+        (590, (-1.70, 0.55, 0.78), mira(-32, -16), 0, 0.0, 0.0, 0.6, 0.35),
+        (610, (-1.52, 0.84, 0.82), mira(28, -16), 0, 0.0, 0.0, 0.8, 0.45),
+        (620, (-1.45, 0.88, 0.76), mira(32, -20), 0, 0.0, 0.0, 0.8, 0.45),
+        (628, (-1.50, 0.85, 0.81), mira(30, -16), 0, 0.0, 0.0, 0.8, 0.45),
+        (636, (-1.43, 0.90, 0.75), mira(34, -21), 0, 0.0, 0.0, 0.8, 0.45),
+        (644, (-1.49, 0.86, 0.80), mira(30, -16), 0, 0.0, 0.0, 0.7, 0.45),
+        (655, (-1.44, 0.89, 0.76), mira(33, -19), 0, 0.0, 0.0, 0.7, 0.45),
         # escena 3 (fuera de cuadro): sigue husmeando el living
-        (700, (-1.45, 0.9, 0.7), mira(10, -18), 0), (800, (-1.4, 0.8, 0.65), mira(-15, -18), 0),
-        (900, (-1.45, 0.85, 0.62), mira(0, -15), 0), (960, (-1.45, 0.82, 0.6), mira(-15, -15), 0),
+        (700, (-1.45, 0.90, 0.70), mira(10, -18), 0, 0.0, 0.0, 0.5, 0.35),
+        (800, (-1.40, 0.80, 0.65), mira(-15, -18), 0, 0.0, 0.0, 0.5, 0.35),
+        (900, (-1.45, 0.85, 0.62), mira(0, -15), 0, 0.0, 0.0, 0.5, 0.35),
+        (960, (-1.45, 0.82, 0.62), mira(-15, -15), 0, 0.0, 0.0, 0.5, 0.35),
         # escena 4: ve venir a las gatas; Negra le cae encima y Café le araña la nariz
-        (990, (-1.4, 0.8, 0.6), mira(-20, -18), 0), (1018, (-1.35, 0.78, 0.58), mira(-18, -16), 0),
-        (1043, (-1.36, 0.78, 0.58), mira(-18, -16), 0), (1046, (-1.4, 0.8, 0.52), mira(-18, -22), 6),
-        (1054, (-1.37, 0.79, 0.57), mira(-18, -16), 0),
-        (1074, (-1.37, 0.79, 0.57), mira(-18, -16), 0), (1077, (-1.42, 0.8, 0.62), mira(-10, -5), 10),
-        (1082, (-1.38, 0.79, 0.58), mira(-18, -14), 0), (1086, (-1.38, 0.79, 0.58), mira(-18, -14), 0),
-        (1089, (-1.43, 0.81, 0.63), mira(-8, -4), 12), (1094, (-1.38, 0.79, 0.58), mira(-18, -14), 0),
-        (1098, (-1.38, 0.79, 0.58), mira(-18, -14), 0), (1101, (-1.44, 0.81, 0.64), mira(-6, -2), 14),
-        (1110, (-1.38, 0.79, 0.58), mira(-18, -15), 0),
-        (1130, (-1.38, 0.79, 0.58), mira(-14, -15), 0), (1135, (-1.4, 0.79, 0.62), mira(-18, -8), 4),
-        (1142, (-1.38, 0.79, 0.58), mira(-20, -15), 0), (1155, (-1.38, 0.79, 0.58), mira(-16, -15), 0),
-        (1158, (-1.4, 0.79, 0.62), mira(-18, -8), 4), (1166, (-1.38, 0.79, 0.58), mira(-18, -15), 0),
+        (990, (-1.40, 0.80, 0.62), mira(-20, -18), 0, 0.0, 0.2, 0.4, 0.40),
+        (1018, (-1.35, 0.78, 0.60), mira(-18, -16), 0, 0.1, 0.3, 0.3, 0.50),
+        (1043, (-1.36, 0.78, 0.60), mira(-18, -16), 0, 0.1, 0.3, 0.2, 0.55),
+        (1046, (-1.40, 0.80, 0.54), mira(-18, -22), 8, 0.3, 0.5, 0.0, 0.65),
+        (1054, (-1.37, 0.79, 0.59), mira(-18, -16), 0, 0.2, 0.5, 0.0, 0.50),
+        (1074, (-1.37, 0.79, 0.59), mira(-18, -16), 0, 0.2, 0.5, 0.0, 0.45),
+        (1077, (-1.42, 0.80, 0.64), mira(-10, -5), 14, 0.6, 0.7, 0.0, 0.65),
+        (1082, (-1.38, 0.79, 0.60), mira(-18, -14), 0, 0.3, 0.6, 0.0, 0.45),
+        (1086, (-1.38, 0.79, 0.60), mira(-18, -14), 0, 0.3, 0.6, 0.0, 0.45),
+        (1089, (-1.43, 0.81, 0.65), mira(-8, -4), 16, 0.7, 0.8, 0.0, 0.70),
+        (1094, (-1.38, 0.79, 0.60), mira(-18, -14), 0, 0.3, 0.6, 0.0, 0.45),
+        (1098, (-1.38, 0.79, 0.60), mira(-18, -14), 0, 0.3, 0.6, 0.0, 0.45),
+        (1101, (-1.44, 0.81, 0.66), mira(-6, -2), 18, 0.8, 0.8, 0.0, 0.75),
+        (1110, (-1.38, 0.79, 0.60), mira(-18, -15), 0, 0.2, 0.5, 0.0, 0.50),
+        (1130, (-1.38, 0.79, 0.60), mira(-14, -15), 0, 0.1, 0.4, 0.2, 0.40),
+        (1135, (-1.40, 0.79, 0.64), mira(-18, -8), 6, 0.3, 0.4, 0.2, 0.50),
+        (1142, (-1.38, 0.79, 0.60), mira(-20, -15), 0, 0.1, 0.3, 0.2, 0.45),
+        (1155, (-1.38, 0.79, 0.60), mira(-16, -15), 0, 0.1, 0.3, 0.2, 0.45),
+        (1158, (-1.40, 0.79, 0.64), mira(-18, -8), 6, 0.3, 0.3, 0.2, 0.50),
+        (1166, (-1.38, 0.79, 0.60), mira(-18, -15), 0, 0.1, 0.2, 0.2, 0.45),
         # el estornudo: "ah... ah... ¡chú!"
-        (1175, (-1.38, 0.79, 0.58), mira(-18, -15), 0), (1198, (-1.5, 0.78, 0.78), mira(-15, 15), 12),
-        (1204, (-1.5, 0.78, 0.79), mira(-15, 16), 12), (1226, (-1.58, 0.77, 0.88), mira(-14, 28), 18),
-        (1229, (-1.58, 0.77, 0.89), mira(-14, 29), 18), (1233, (-1.25, 0.79, 0.5), mira(-18, -30), 30),
-        (1240, (-1.32, 0.79, 0.56), mira(-18, -15), 8), (1260, (-1.38, 0.8, 0.6), mira(-18, -10), 0),
+        (1175, (-1.38, 0.79, 0.60), mira(-18, -15), 0, 0.1, 0.1, 0.3, 0.45),
+        (1198, (-1.50, 0.78, 0.80), mira(-15, 15), 16, 0.4, 0.2, 0.5, 0.55),
+        (1204, (-1.50, 0.78, 0.81), mira(-15, 16), 16, 0.4, 0.2, 0.5, 0.55),
+        (1226, (-1.58, 0.77, 0.90), mira(-14, 28), 24, 0.6, 0.3, 0.6, 0.60),
+        (1229, (-1.58, 0.77, 0.91), mira(-14, 29), 26, 0.7, 0.3, 0.6, 0.60),
+        (1233, (-1.25, 0.79, 0.52), mira(-18, -30), 42, 0.9, 0.8, 0.0, 0.15),
+        (1240, (-1.32, 0.79, 0.58), mira(-18, -15), 10, 0.3, 0.4, 0.2, 0.40),
+        (1260, (-1.38, 0.80, 0.62), mira(-18, -10), 0, 0.0, 0.1, 0.4, 0.50),
         # aturdido; se retira de a poco
-        (1300, (-1.4, 0.8, 0.62), mira(-5, -8), 0), (1320, (-1.42, 0.79, 0.6), mira(-25, -12), 2),
-        (1340, (-1.4, 0.8, 0.63), mira(-10, -6), 0), (1380, (-1.45, 0.8, 0.65), mira(-12, -8), 0),
-        (1500, (-2.0, 0.68, 0.95), mira(-5, -6), 0),
+        (1300, (-1.40, 0.80, 0.64), mira(-5, -8), 0, 0.0, 0.0, 0.5, 0.55),
+        (1320, (-1.42, 0.79, 0.62), mira(-25, -12), 4, 0.1, 0.0, 0.5, 0.55),
+        (1340, (-1.40, 0.80, 0.65), mira(-10, -6), 0, 0.0, 0.0, 0.5, 0.50),
+        (1380, (-1.45, 0.80, 0.67), mira(-12, -8), 0, 0.0, 0.0, 0.4, 0.45),
+        (1500, (-2.00, 0.68, 0.95), mira(-5, -6), 0, 0.0, 0.0, 0.3, 0.40),
         # escena 5: sale por la puerta
-        (1530, (-2.7, 0.66, 1.1), mira(0, -5), 0), (1555, (-3.6, 0.65, 1.2), mira(0, -5), 0),
+        (1530, (-2.70, 0.66, 1.10), mira(0, -5), 0, 0.0, 0.0, 0.2, 0.35),
+        (1555, (-3.60, 0.65, 1.20), mira(0, -5), 0, 0.0, 0.0, 0.1, 0.35),
     ]
-    for f, punto, direccion, boca in claves:
-        cabeza_dragon(arm, f, punto, direccion, boca)
-    for f in (1122, 1150, 1302, 1318):
-        parpadeo(f)
+    for f, punto, direccion, boca_, sn, ba, bc, pup in claves_cab:
+        cabeza_dragon(arm, f, punto, direccion, boca_, snarl=sn, brow_angry=ba, brow_curious=bc, pupil=pup)
+    for f, nict in ((1122, False), (1150, True), (1228, False), (1302, False), (1318, True)):
+        parpadeo(arm, f, nictitante=nict)
 
 
 # --- las gatas ----------------------------------------------------------------------------------
 
 ACCIONES = {}
-COLA = ["Tail"] + [f"Tail.00{i}" for i in range(1, 8)]
-# Formas de la cola en el espacio de la gata de pie (+y atrás, +z arriba), un vector por hueso.
-COLAS = {
-    "baja": [(0, 0.5, -0.85), (0, 0.55, -0.83), (0, 0.6, -0.8), (0, 0.8, -0.6), (0, 1, -0.2), (0, 0.9, 0.3),
-             (0, 0.6, 0.8), (0, 0.3, 0.95)],
-    "atras": [(0, 1, 0.05)] * 5 + [(0, 1, 0.2), (0, 1, 0.3), (0, 0.9, 0.45)],
-    "arriba": [(0, 0.6, 0.8), (0, 0.2, 1), (0, 0.05, 1), (0, 0, 1), (0, 0, 1), (0, -0.1, 1), (0, -0.4, 0.9),
-               (0, -0.7, 0.7)],
-}
+HUESOS_COLA_DRIVEN = {f"tail_{i:02d}" for i in range(2, 11)}
+MAPA_COLAS = {"baja": "relajada", "atras": "atras", "arriba": "arriba", "erizada": "erizada"}
 
 
 def curvas(accion):
@@ -1119,16 +961,29 @@ def curvas(accion):
     return [fc for capa in accion.layers for tira in capa.strips for cb in tira.channelbags for fc in cb.fcurves]
 
 
-def cargar_acciones():
-    with bpy.data.libraries.load(GATO) as (_, datos):
-        datos.actions = ["run", "Walk"]
-    ACCIONES.update(zip(("run", "Walk"), datos.actions))
+def _cerrar_ciclo(accion, ciclo):
+    """Copia el valor del cuadro 1 en el cuadro `ciclo + 1` para evaluar el ciclo sin saltos."""
+    for fc in curvas(accion):
+        val = fc.evaluate(1.0)
+        fc.keyframe_points.insert(ciclo + 1, val)
+        fc.update()
 
-    def abierta(t):  # delanteras adelante y traseras atrás (el y local de estos huesos apunta adelante)
-        v = {f"{fc.data_path}{fc.array_index}": fc.evaluate(t) for fc in curvas(ACCIONES["run"])}
-        g = lambda h: v.get(f'pose.bones["{h}"].location1', 0)  # noqa: E731
-        return g("Foot_front_IK_L") + g("Foot_front_IK_R") - g("Foot_Back_IK_L") - g("Foot_Back_IK_R")
-    ACCIONES["salto"] = max(range(1, 15), key=abierta)
+
+def cargar_acciones():
+    """Carga las acciones horneadas por `modelos/gato` (`Correr` y `Caminar`) y elige el cuadro de salto."""
+    ACCIONES["Correr"] = bpy.data.actions["Correr"]
+    ACCIONES["Caminar"] = bpy.data.actions["Caminar"]
+    ACCIONES["run"] = ACCIONES["Correr"]
+    ACCIONES["Walk"] = ACCIONES["Caminar"]
+    _cerrar_ciclo(ACCIONES["Correr"], 10)
+    _cerrar_ciclo(ACCIONES["Caminar"], 24)
+
+    # Cuadro más extendido del galope (delanteras hacia -Y adelante y traseras hacia +Y atrás)
+    def abierta(t):
+        v = {f"{fc.data_path}{fc.array_index}": fc.evaluate(t) for fc in curvas(ACCIONES["Correr"])}
+        g = lambda h: v.get(f'pose.bones["{h}"].location1', 0.0)  # noqa: E731
+        return -g("ik_paw_front.L") - g("ik_paw_front.R") + g("ik_paw_back.L") + g("ik_paw_back.R")
+    ACCIONES["salto"] = max(range(1, 11), key=abierta)
 
 
 def hacia(dx, dy):
@@ -1154,169 +1009,764 @@ def ubicar(arm, x, y, z, rumbo, cabeceo=0):
     bpy.context.view_layer.update()
 
 
-def reposo(arm):
-    for pb in arm.pose.bones:
-        pb.location, pb.rotation_quaternion, pb.scale = (0, 0, 0), (1, 0, 0, 0), (1, 1, 1)
-    bpy.context.view_layer.update()
-
-
 def clave(arm, f, huesos=True):
-    """Clave de la transformación de la gata y, con huesos=True, de todos sus huesos."""
+    """Clave de la transformación de la gata y, con huesos=True, de todos sus huesos y propiedades."""
     arm.keyframe_insert("location", frame=f)
     arm.keyframe_insert("rotation_euler", frame=f)
     if huesos:
         for pb in arm.pose.bones:
+            if pb.name == "breathing":  # conducido por el driver de respiración/jadeo
+                continue
             pb.keyframe_insert("location", frame=f)
             pb.keyframe_insert("rotation_quaternion", frame=f)
-            pb.keyframe_insert("scale", frame=f)
+            if pb.name not in HUESOS_COLA_DRIVEN:  # escala X/Z conducida por el driver tail_puff
+                pb.keyframe_insert("scale", frame=f)
+        tuerta = es_tuerta_der(arm)
+        for prop in GP.PROPS_ANIMABLES:
+            if prop in arm:
+                if tuerta and prop in ("blink_R", "squint_R"):
+                    arm[prop] = 0.0
+                arm.keyframe_insert(f'["{prop}"]', frame=f)
 
 
 def accion_en(arm, nombre, t):
-    """Pone los huesos como los deja una acción del modelo en el cuadro t."""
+    """Pone los huesos como los deja una acción del modelo (`Correr`/`Caminar`) en el cuadro t."""
     for fc in curvas(ACCIONES[nombre]):
         if fc.data_path.startswith("pose.bones"):
-            pb = arm.pose.bones.get(fc.data_path.split('"')[1])
+            hueso = fc.data_path.split('"')[1]
+            if hueso == "breathing":
+                continue
+            attr = fc.data_path.rsplit(".", 1)[1]
+            if attr == "scale" and hueso in HUESOS_COLA_DRIVEN:
+                continue
+            pb = arm.pose.bones.get(hueso)
             if pb:
-                getattr(pb, fc.data_path.rsplit(".", 1)[1])[fc.array_index] = fc.evaluate(t)
+                getattr(pb, attr)[fc.array_index] = fc.evaluate(t)
+    if es_tuerta_der(arm):
+        arm["blink_R"] = 0.0
+        arm["squint_R"] = 0.0
+    arm.update_tag()
     bpy.context.view_layer.update()
 
 
-def poner_cola(arm, direcciones, inflada=1.0):
-    """Orienta la cola hueso por hueso (direcciones en el espacio del armature). Inflada: más gruesa,
-    como cuando se eriza."""
-    for nombre, d in zip(COLA, direcciones):
-        apuntar(arm, nombre, d)
-        arm.pose.bones[nombre].scale = (inflada, 1, inflada)
+def poner_cola(arm, estilo, inflada=1.0):
+    """Orienta la cola de 10 segmentos y aplica el erizado (`tail_puff` y `erizado`)."""
+    loc, rot = arm.location.copy(), arm.rotation_euler.copy()
+    puff = max(0.0, min(1.0, (inflada - 1.0) / 0.8))
+    nombre = MAPA_COLAS.get(estilo, estilo) if isinstance(estilo, str) else estilo
+    GP.poner_cola(arm, nombre, puff=puff)
+    arm["erizado"] = puff * 0.9
+    arm.update_tag()
     bpy.context.view_layer.update()
+    # Evita que arm.update_tag() re-evalúe las F-curves en frame_current y sobreescriba location/rotation
+    arm.location, arm.rotation_euler = loc, rot
 
 
 def orejas(arm, atras):
-    """atras = 0: orejas paradas; 1: aplastadas hacia atrás y afuera (miedo o enojo). La dirección se
-    toma respecto de la cabeza, que puede estar girada."""
-    cab = arm.pose.bones["Head"]
-    giro = cab.matrix.to_3x3() @ arm.data.bones["Head"].matrix_local.to_3x3().inverted()
-    for nombre, s in (("Ear", 1), ("Ear.006", -1)):
-        b = arm.data.bones[nombre]
-        parada_ = (b.tail_local - b.head_local).normalized()
-        plana = Vector((0.75 * s, 0.6, 0.15)).normalized()
-        apuntar(arm, nombre, giro @ parada_.lerp(plana, atras).normalized())
+    """atras = 0: orejas paradas; 1: aplastadas hacia atrás y afuera (miedo o enojo)."""
+    GP.poner_orejas(arm, atras=atras)
 
 
 def boca(arm, abierta):
-    """Abre la boca (bufido) de 0 a 1."""
-    arm.pose.bones["Mouth"].rotation_quaternion = Euler((math.radians(28 * abierta), 0, 0)).to_quaternion()
-
-
-def mirar(arm, punto):
-    """Gira el cuello (un poco) y la cabeza para que la gata mire a un punto del mundo."""
-    for hueso, cuanto in (("Neck.002", 0.35), ("Head", 1.0)):
-        pb, b = arm.pose.bones[hueso], arm.data.bones[hueso]
-        frente = (pb.matrix.to_3x3() @ (b.matrix_local.to_3x3().inverted() @ Vector((0, -1, 0)))).normalized()
-        ojos = arm.matrix_world @ arm.pose.bones["Head"].head
-        d = dir_local(arm, Vector(punto) - ojos)
-        q = Quaternion().slerp(frente.rotation_difference(d), cuanto)
-        pb.matrix = Matrix.Translation(pb.head) @ q.to_matrix().to_4x4() @ Matrix.Translation(-pb.head) @ pb.matrix
-        bpy.context.view_layer.update()
+    """Abre la boca (bufido) de 0 a 1 con retracción labial y colmillos."""
+    arm.pose.bones["jaw"].rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+    if abierta > 0.0:
+        GP.rotar_armature(arm, "jaw", "X", 42.0 * abierta)
+    arm["snarl_hiss"] = float(abierta)
+    arm.update_tag()
+    bpy.context.view_layer.update()
 
 
 def cabeza_de(arm):
-    return arm.matrix_world @ arm.pose.bones["Head"].head
+    """Centro del rostro (entre los ojos) en coordenadas del mundo."""
+    pb = arm.pose.bones["head"]
+    return arm.matrix_world @ pb.head.lerp(pb.tail, 0.55)
+
+
+def mirar(arm, punto):
+    """Gira suavemente cuello y cabeza para que la gata mire a `punto` del mundo."""
+    ojos = cabeza_de(arm)
+    d = dir_local(arm, Vector(punto) - ojos)
+    for hueso, cuanto, max_deg in (("neck_2", 0.25, 22.0), ("neck_3", 0.35, 25.0), ("head", 0.90, 52.0)):
+        pb, b = arm.pose.bones[hueso], arm.data.bones[hueso]
+        frente = (pb.matrix.to_3x3() @ (b.matrix_local.to_3x3().inverted() @ Vector((0, -1, 0)))).normalized()
+        q_full = frente.rotation_difference(d)
+        ang = min(q_full.angle * cuanto, math.radians(max_deg))
+        if ang > 1e-4:
+            q = Quaternion(q_full.axis, ang)
+            pb.matrix = Matrix.Translation(pb.head) @ q.to_matrix().to_4x4() @ Matrix.Translation(-pb.head) @ pb.matrix
+            bpy.context.view_layer.update()
 
 
 # Poses. Cada una ubica la gata, arma sus huesos desde el reposo y deja la clave a cargo de quien llama.
 
-def esfinge(arm, x, y, rumbo, lado, piso=0, cabeceo=0):
-    """Echada en esfinge con la cabeza en alto (como queda tras el susto de la escena 1)."""
-    ubicar(arm, x, y, piso - PISO * ESCALA, rumbo, cabeceo)
-    reposo(arm)
-    dormir(arm, lado)
-    for n in ("Neck", "Neck.001", "Neck.002", "Head"):
-        arm.pose.bones[n].rotation_quaternion = (1, 0, 0, 0)
-    bpy.context.view_layer.update()
+def retraer_garras(arm, nivel=-0.85):
+    """Esconde por completo las garras dentro de las fundas cuando la gata está relajada/dormida."""
+    for k in ("claws_front_L", "claws_front_R", "claws_back_L", "claws_back_R"):
+        arm[k] = float(nivel)
+
+
+def cola_enroscada_piso(arm, lado):
+    """Acomoda la cola rodeando el costado `lado` apoyada suavemente en el piso/sofá (sin flotar)."""
+    s = 1.0 if lado >= 0 else -1.0
+    dirs = [
+        (0.32 * s, 0.72, -0.62),
+        (0.62 * s, 0.56, -0.55),
+        (0.86 * s, 0.32, -0.40),
+        (0.96 * s, -0.10, -0.18),
+        (0.84 * s, -0.52, -0.05),
+        (0.58 * s, -0.81, 0.0),
+        (0.28 * s, -0.96, 0.0),
+        (0.02 * s, -1.00, 0.0),
+        (-0.24 * s, -0.97, 0.0),
+        (-0.48 * s, -0.88, 0.0),
+    ]
+    GP.poner_cola(arm, dirs, puff=0.0)
+
+
+def esfinge(arm, x, y, rumbo, lado, piso=0, cabeceo=0, dormido=False):
+    """Echada en esfinge (con la cabeza en alto por defecto, como queda tras el susto)."""
+    GP.pose_esfinge(arm, lado=lado, dormido=dormido)
+    cola_enroscada_piso(arm, lado)
+    retraer_garras(arm)
+    if dormido:
+        fijar_ojos(arm, blink=1.0, squint=0.0, wide=0.0, pupila=0.25)
+    else:
+        fijar_ojos(arm, blink=0.0, squint=0.0, wide=0.25, pupila=0.60)
+    ubicar(arm, x, y, piso, rumbo, cabeceo)
 
 
 def parada(arm, x, y, rumbo, piso=0, cola="baja", inflada=1.0):
-    """De pie en las cuatro patas: es la pose de reposo del modelo, con la cola acomodada."""
-    ubicar(arm, x, y, piso - SUELO * ESCALA, rumbo)
-    reposo(arm)
-    poner_cola(arm, COLAS[cola], inflada)
+    """De pie en las cuatro patas, con la cola acomodada y leve arqueo si está erizada."""
+    GP.pose_reposo(arm)
+    if inflada >= 1.5:
+        GP.doblar_columna(arm, flexion=24.0)
+        arm["claws_front_L"] = 0.5
+        arm["claws_front_R"] = 0.5
+    else:
+        retraer_garras(arm)
+    poner_cola(arm, cola, inflada)
+    fijar_ojos(arm, blink=0.0, squint=0.0, wide=0.35 if inflada >= 1.4 else 0.0,
+               pupila=0.80 if inflada >= 1.4 else 0.45)
+    # Ubicar al final para que arm.update_tag() interno de GP/poner_cola no re-evalúe F-curves previas
+    ubicar(arm, x, y, piso, rumbo)
 
 
-def carrera(arm, x, y, rumbo, t, piso=0, cabeceo=0, nombre="run"):
-    """Un cuadro del ciclo de carrera (o de caminata) del modelo, con la cola estirada atrás."""
-    ubicar(arm, x, y, piso - SUELO * ESCALA, rumbo, cabeceo)
-    reposo(arm)
+def carrera(arm, x, y, rumbo, t, piso=0, cabeceo=0, nombre="Correr"):
+    """Un cuadro del ciclo de carrera (`Correr`) o caminata (`Caminar`) del nuevo modelo."""
+    ubicar(arm, x, y, piso, rumbo, cabeceo)
+    GP.reposo(arm)
     accion_en(arm, nombre, t)
-    poner_cola(arm, COLAS["atras" if nombre == "run" else "baja"])
-
-
-def nivelar(arm, hueso, punto, cabeceo):
-    """Lleva un controlador de pata a un punto del mundo, sin heredar el cabeceo del cuerpo (el pie
-    copia su giro: si no, queda inclinado)."""
-    pb, b = arm.pose.bones[hueso], arm.data.bones[hueso]
-    giro = Matrix.Rotation(math.radians(-cabeceo), 3, "X") @ b.matrix_local.to_3x3().normalized()
-    pb.matrix = Matrix.Translation(a_local(arm, punto)) @ giro.to_4x4()
+    retraer_garras(arm)
+    es_correr = nombre in ("Correr", "run")
+    poner_cola(arm, "atras" if es_correr else "baja")
+    fijar_ojos(arm, blink=0.0, squint=0.0, wide=0.25 if es_correr else 0.0,
+               pupila=0.75 if es_correr else 0.40)
     bpy.context.view_layer.update()
 
 
-CADERA = Vector((0, 3.67, 1.92))  # articulación de la cadera (espacio del modelo)
-HOMBRO = Vector((0, -2.19, 1.28))
-PATA_DELANTERA = HOMBRO.z - SUELO  # del hombro al piso, de pie
-
-
 def sentada(arm, x, y, rumbo, lado, piso=0, inflada=1.0):
-    """Sentada: el anca en el piso, las delanteras verticales bajo los hombros y la cola rodeando las
-    patas. El cuerpo se inclina lo justo para que los hombros queden a la altura de las delanteras."""
-    alto_cadera = 0.065 / ESCALA  # la cadera de una gata sentada queda a ~6 cm del piso
-
-    def altura_hombro(c):
-        r = Matrix.Rotation(math.radians(c), 3, "X") @ (HOMBRO - CADERA)
-        return alto_cadera + r.z
-    cabeceo = min(range(-70, 1), key=lambda c: abs(altura_hombro(c) - PATA_DELANTERA))
-    giro = Matrix.Rotation(math.radians(rumbo), 3, "Z") @ Matrix.Rotation(math.radians(cabeceo), 3, "X")
-    cadera = Vector((x, y, piso + 0.065))
-    origen = cadera - giro @ (CADERA * ESCALA)
-    ubicar(arm, origen.x, origen.y, origen.z, rumbo, cabeceo)
-    reposo(arm)
-    rz = Matrix.Rotation(math.radians(rumbo), 3, "Z")
-    frente, lateral, arriba = rz @ Vector((0, -1, 0)), rz @ Vector((1, 0, 0)), Vector((0, 0, 1))
-    for s, suf in ((1, "L"), (-1, "R")):
-        hombro = arm.matrix_world @ (HOMBRO + Vector((s * 0.6, 0, 0)))
-        apoyo = Vector((hombro.x, hombro.y, piso))
-        nivelar(arm, f"Knee_front_IK_{suf}", apoyo + arriba * 0.045, cabeceo)
-        nivelar(arm, f"Foot_front_IK_{suf}", apoyo + frente * 0.02 + arriba * 0.006, cabeceo)
-        anca = Vector((x, y, piso)) + lateral * s * 0.05
-        nivelar(arm, f"Knee_back_IK_{suf}", anca - frente * 0.02 + arriba * 0.02, cabeceo)
-        nivelar(arm, f"Foot_Back_IK_{suf}", anca + lateral * s * 0.015 + frente * 0.11 + arriba * 0.005, cabeceo)
-    mirar(arm, cabeza_de(arm) + frente)
-    enroscada = [(0, 0.3, -0.95), (0.15, 0.7, -0.7), (0.4, 0.85, -0.3), (0.8, 0.6, 0), (1, 0, 0),
-                 (0.8, -0.6, 0), (0.5, -0.85, 0), (0.2, -1, 0)]
-    poner_cola(arm, [dir_local(arm, rz @ Vector((lado * a, b, c))) for a, b, c in enroscada], inflada)
+    """Sentada con la cola rodeando las patas (pose biomecánica de `modelos/gato`)."""
+    GP.pose_sentado(arm, lado=lado)
+    retraer_garras(arm)
+    puff = max(0.0, min(1.0, (inflada - 1.0) / 0.8))
+    arm["tail_puff"] = puff
+    arm["erizado"] = puff * 0.7
+    fijar_ojos(arm, blink=0.0, squint=0.0, wide=0.0, pupila=0.45)
+    arm.update_tag()
+    ubicar(arm, x, y, piso, rumbo)
 
 
 def rampante(arm, apoyo, rumbo, garra=None):
-    """Parada en las patas traseras (apoyo: x, y del piso bajo ellas) con el cuerpo casi vertical.
-    garra: punto del mundo que alcanza la mano derecha (el zarpazo); la izquierda queda recogida."""
-    cabeceo = -48  # con más, los hombros quedan detrás de las patas traseras
-    pivote = Vector((0, 2.35, SUELO))  # bajo las patas traseras, en el espacio del modelo
-    giro = Matrix.Rotation(math.radians(rumbo), 3, "Z") @ Matrix.Rotation(math.radians(cabeceo), 3, "X")
-    origen = Vector((*apoyo, 0)) - giro @ (pivote * ESCALA)
-    ubicar(arm, origen.x, origen.y, origen.z, rumbo, cabeceo)
-    reposo(arm)
-    rz = Matrix.Rotation(math.radians(rumbo), 3, "Z")
-    frente, lateral, arriba = rz @ Vector((0, -1, 0)), rz @ Vector((1, 0, 0)), Vector((0, 0, 1))
-    for s, suf in ((1, "L"), (-1, "R")):
-        pie = Vector((*apoyo, 0)) + lateral * s * 0.045
-        nivelar(arm, f"Foot_Back_IK_{suf}", pie + frente * 0.03, cabeceo)
-        nivelar(arm, f"Knee_back_IK_{suf}", pie - frente * 0.035 + arriba * 0.06, cabeceo)
-    pecho = arm.matrix_world @ Vector((0, -2.6, 0.6))
-    nivelar(arm, "Knee_front_IK_L", pecho + lateral * 0.04 + frente * 0.05, cabeceo)
-    nivelar(arm, "Foot_front_IK_L", pecho + lateral * 0.04 + frente * 0.07 - arriba * 0.03, cabeceo)
-    mano = Vector(garra) if garra else pecho - lateral * 0.04 + frente * 0.07
-    nivelar(arm, "Knee_front_IK_R", mano - frente * 0.03 - arriba * 0.02, cabeceo)
-    nivelar(arm, "Foot_front_IK_R", mano, cabeceo)
-    mirar(arm, cabeza_de(arm) + frente + arriba * 0.3)
-    poner_cola(arm, [dir_local(arm, rz @ Vector(d)) for d in COLAS["atras"]])
+    """Parada en las patas traseras lanzando un zarpazo con la mano derecha y garras afuera."""
+    ubicar(arm, apoyo[0], apoyo[1], 0.0, rumbo)
+    loc, rot = arm.location.copy(), arm.rotation_euler.copy()
+    GP.pose_rampante(arm)
+    arm.location, arm.rotation_euler = loc, rot
+    bpy.context.view_layer.update()
+    if garra is not None:
+        hombro = arm.pose.bones["humerus.R"].head
+        objetivo = a_local(arm, garra)
+        delta = objetivo - hombro
+        # Limitar el alcance al largo real del brazo (~22 cm) para no estirar ni desprender el hombro
+        if delta.length > 0.22:
+            objetivo = hombro + delta.normalized() * 0.22
+        GP.mover_a(arm, "ik_paw_front.R", objetivo, rot_x_deg=-35.0, rot_z_deg=18.0)
+        mirar(arm, garra)
+    fijar_ojos(arm, blink=0.0, squint=0.0, wide=0.45, pupila=0.90)
+    arm["claws_front_R"] = 1.0
+    arm["claws_front_L"] = 0.8
+    arm.update_tag()
+    bpy.context.view_layer.update()
+    arm.location, arm.rotation_euler = loc, rot
+
+
+def empujando_puerta(arm, contacto, normal, paso_fase, puff=0.75):
+    """Parada en dos patas traseras empujando la puerta con ambas patas delanteras apoyadas en la hoja."""
+    rumbo = hacia(-normal.x, -normal.y)
+    lateral = Vector((-normal.y, normal.x, 0.0)).normalized()  # izquierda (+X local) de la gata mirando a la puerta
+    base = Vector((contacto.x, contacto.y, 0.0)) + normal * 0.21
+    ubicar(arm, base.x, base.y, 0.0, rumbo)
+    loc, rot = arm.location.copy(), arm.rotation_euler.copy()
+    GP.reposo(arm)
+    arm.location, arm.rotation_euler = loc, rot
+    bpy.context.view_layer.update()
+    retraer_garras(arm)
+
+    # Cuerpo erguido inclinado hacia la puerta haciendo fuerza
+    GP.mover_a(arm, "cog", Vector((0.0, 0.055, 0.270)), rot_x_deg=-52.0)
+    GP.doblar_columna(arm, flexion=12.0)
+
+    # Pasitos alternados sobre las patas traseras mientras la puerta gira
+    for suf, s, desfase in ((".L", 1, 0.0), (".R", -1, math.pi)):
+        phi = paso_fase + desfase
+        step_y = 0.022 * math.sin(phi)
+        step_z = max(0.0, 0.018 * math.cos(phi))
+        GP.mover_a(arm, f"ik_paw_back{suf}", Vector((s * 0.038, 0.115 + step_y, 0.012 + step_z)))
+        GP.rotar_armature(arm, f"ctrl_hock_pivot{suf}", "X", -12.0)
+
+    # Ambas patas delanteras apoyadas planas sobre la hoja de madera
+    h_apoyo = 0.32 + 0.008 * math.sin(paso_fase)
+    for suf, s in ((".L", 1), (".R", -1)):
+        pt_mundo = Vector((contacto.x, contacto.y, 0.0)) + normal * 0.018 + lateral * (s * 0.044) + Vector((0.0, 0.0, h_apoyo))
+        hombro = arm.pose.bones[f"humerus{suf}"].head
+        objetivo = a_local(arm, pt_mundo)
+        delta = objetivo - hombro
+        if delta.length > 0.21:
+            objetivo = hombro + delta.normalized() * 0.21
+        GP.mover_a(arm, f"ik_paw_front{suf}", objetivo, rot_x_deg=-76.0)
+        GP.rotar_armature(arm, f"ctrl_wrist_pivot{suf}", "X", -30.0)
+
+    # Cabeza mirando la puerta con determinación, orejas atentas y cola erizada atrás de contrapeso
+    GP.mirar_cuello(arm, ((0, -0.50, 0.86), (0, -0.58, 0.81), (0, -0.78, 0.62), (0, -0.96, 0.18)))
+    orejas(arm, 0.35)
+    GP.poner_cola(arm, "atras", puff=puff)
+    arm["erizado"] = puff * 0.8
+    fijar_ojos(arm, blink=0.0, squint=0.0, wide=0.25, pupila=0.75)
+    arm.update_tag()
+    bpy.context.view_layer.update()
+    arm.location, arm.rotation_euler = loc, rot
+
+
+def _suave(u):
+    u = max(0.0, min(1.0, u))
+    return u * u * (3.0 - 2.0 * u)
+
+
+def _interpolar_tramos(f, claves_t):
+    """Interpolación suave por tramos sobre [(frame, valor), ...]."""
+    if f <= claves_t[0][0]:
+        return claves_t[0][1]
+    if f >= claves_t[-1][0]:
+        return claves_t[-1][1]
+    for (f0, v0), (f1, v1) in zip(claves_t, claves_t[1:]):
+        if f0 <= f <= f1:
+            t = _suave((f - f0) / (f1 - f0)) if f1 > f0 else 1.0
+            return v0 + (v1 - v0) * t
+    return claves_t[-1][1]
+
+
+def caricia_cabeza(arm, x, y, rumbo, avance_cuello=0.0, pitch_deg=0.0, roll_deg=0.0, yaw_deg=0.0,
+                   squint=0.75, oreja_atras=0.35, cog_z=0.175, patas_mundo=None, pasos_activos=None,
+                   peso_caricia=1.0):
+    """Pose de caricia felina / marcaje de olor (frente -> oreja -> mejilla -> cuello).
+
+    Si recibe `patas_mundo` (dict hueso -> (Vector_mundo, pitch_deg)), fija cada pata IK en su
+    posición exacta del mundo para garantizar pisadas reales sin deslizamiento sobre el piso.
+    """
+    ubicar(arm, x, y, 0.0, rumbo)
+    GP.reposo(arm)
+    retraer_garras(arm)
+
+    # Sutil balanceo de peso al levantar una pata + arco natural al frotar
+    despl_x = 0.0
+    if pasos_activos:
+        for hueso, elev in pasos_activos.items():
+            despl_x += (-0.008 if hueso.endswith(".L") else 0.008) * elev
+    flex = (-3.0 + 9.0 * avance_cuello) * peso_caricia
+    lat = 13.0 * avance_cuello * peso_caricia
+    GP.mover_a(arm, "cog", Vector((despl_x, -0.010 - 0.018 * avance_cuello * peso_caricia, cog_z)),
+               rot_x_deg=2.0 * peso_caricia)
+    GP.doblar_columna(arm, flexion=flex, lateral=lat)
+
+    if patas_mundo is not None:
+        for hueso, (pt_m, rot_x) in patas_mundo.items():
+            GP.mover_a(arm, hueso, a_local(arm, pt_m), rot_x_deg=rot_x)
+    else:
+        for suf, s in ((".L", 1), (".R", -1)):
+            b_f = arm.data.bones[f"ik_paw_front{suf}"].head
+            b_b = arm.data.bones[f"ik_paw_back{suf}"].head
+            GP.mover_a(arm, f"ik_paw_front{suf}", Vector((b_f.x, b_f.y - 0.01 * avance_cuello, 0.012)))
+            GP.mover_a(arm, f"ik_paw_back{suf}", Vector((b_b.x, b_b.y, 0.012)))
+
+    # Cuello extendido suavemente y ladeado hacia Café (+X local = izquierda de Negra -> hacia Café!)
+    if peso_caricia > 0.01:
+        k = peso_caricia
+        GP.mirar_cuello(arm, ((0.06 * avance_cuello * k, -0.92, 0.38 * k + 0.15 * (1 - k)),
+                              (0.10 * avance_cuello * k, -0.95, 0.28 * k + 0.12 * (1 - k)),
+                              (0.12 * avance_cuello * k, -0.97, 0.18 * k + 0.08 * (1 - k)),
+                              (0.0, -0.99, -0.05 * k)))
+        GP.rotar_armature(arm, "neck_2", "Z", yaw_deg * 0.30 * k)
+        GP.rotar_armature(arm, "neck_3", "Z", yaw_deg * 0.30 * k)
+        GP.rotar_armature(arm, "head", "Z", yaw_deg * 0.40 * k)
+        GP.rotar_armature(arm, "head", "X", pitch_deg * k)
+        GP.rotar_armature(arm, "head", "Y", roll_deg * k)
+    orejas(arm, oreja_atras)
+    GP.poner_cola(arm, "relajada", puff=0.0)
+    fijar_ojos(arm, blink=0.0, squint=squint, wide=0.0, pupila=0.45)
+    arm.update_tag()
+    bpy.context.view_layer.update()
+
+
+def animar_caricia_3b(s, negra, cafe, rumbo_puerta):
+    """Anima 3B cuadro a cuadro con pisadas reales en el mundo (cero arrastre de patas):
+    Negra se incorpora, gira dando pasos hacia Café, camina suavemente frotando frente -> oreja ->
+    mejilla -> cuello, gira de vuelta dando pasos y vuelve a echarse junto a Café."""
+    rumbo_car = hacia(-0.22, -0.97)  # ~12.8°, tangente junto al rostro de Café
+    # Diferencia angular más corta (de ~124.3° hacia ~12.8° = giro horario de -111.5°)
+    delta_r = ((rumbo_car - rumbo_puerta + 180.0) % 360.0) - 180.0
+    rumbo_car_cont = rumbo_puerta + delta_r
+
+    # Trayectoria continua del cuerpo de Negra (760..840)
+    cx_k = [(760, NEGRA_BANO[0]), (766, NEGRA_BANO[0]), (786, 3.96), (796, 3.94),
+            (806, 3.91), (816, 3.88), (834, NEGRA_BANO[0]), (840, NEGRA_BANO[0])]
+    cy_k = [(760, NEGRA_BANO[1]), (766, NEGRA_BANO[1]), (786, -0.99), (796, -1.05),
+            (806, -1.12), (816, -1.18), (834, NEGRA_BANO[1]), (840, NEGRA_BANO[1])]
+    rm_k = [(760, rumbo_puerta), (766, rumbo_puerta), (786, rumbo_car_cont),
+            (816, rumbo_car_cont), (834, rumbo_puerta), (840, rumbo_puerta)]
+    cz_k = [(760, 0.120), (768, 0.202), (786, 0.184), (796, 0.174),
+            (806, 0.172), (816, 0.184), (834, 0.198), (840, 0.120)]
+
+    # Expresión de caricia (solo activa cuando está junto a Café, 782..820)
+    w_car_k = [(760, 0.0), (778, 0.0), (786, 1.0), (816, 1.0), (824, 0.0), (840, 0.0)]
+    av_k    = [(760, 0.0), (786, 0.0), (796, 0.35), (806, 0.75), (816, 1.0), (826, 0.0)]
+    pit_k   = [(760, 0.0), (786, 4.0), (796, 18.0), (806, 6.0), (816, -12.0), (826, 0.0)]
+    rol_k   = [(760, 0.0), (786, 10.0), (796, 34.0), (806, 42.0), (816, 26.0), (826, 0.0)]
+    yaw_k   = [(760, 0.0), (786, 18.0), (796, 14.0), (806, -10.0), (816, -22.0), (826, 0.0)]
+    sq_k    = [(760, 0.0), (786, 0.30), (796, 0.75), (806, 0.88), (816, 0.65), (826, 0.0)]
+    or_k    = [(760, 0.90), (772, 0.30), (786, 0.20), (796, 0.35), (806, 0.55), (816, 0.25), (834, 0.20)]
+
+    huesos_pata = ("ik_paw_front.L", "ik_paw_front.R", "ik_paw_back.L", "ik_paw_back.R")
+    # Postura anatómica de apoyo en espacio del armature (`head_local`, no `head` que es relativo al padre `root`)
+    local_base = {h: Vector((negra.data.bones[h].head_local.x, negra.data.bones[h].head_local.y, 0.012)) for h in huesos_pata}
+
+    def postura_ideal_mundo(f_eval, hueso):
+        x = _interpolar_tramos(f_eval, cx_k)
+        y = _interpolar_tramos(f_eval, cy_k)
+        r = math.radians(_interpolar_tramos(f_eval, rm_k))
+        lb = local_base[hueso]
+        wx = x + lb.x * math.cos(r) - lb.y * math.sin(r)
+        wy = y + lb.x * math.sin(r) + lb.y * math.cos(r)
+        return Vector((wx, wy, 0.012))
+
+    # Posición inicial exacta de las 4 patas en el mundo en f = 760 (esfinge)
+    s.frame_set(760)
+    pata_actual = {}
+    for h in huesos_pata:
+        pw = negra.matrix_world @ negra.pose.bones[h].head
+        pata_actual[h] = Vector((pw.x, pw.y, 0.012))
+
+    # Calendario de pasos alternados (siempre al menos 2-3 patas firmes en el piso):
+    # - Giro hacia Café (765..785): 2 pasos traseros + pivote delantero
+    # - Caminata suave durante la caricia (786..816): paso cuadrúpedo FL -> BR -> FR -> BL -> FL
+    # - Giro de regreso a la puerta (816..835): 2 pasos traseros + pivote delantero
+    calendario = {
+        "ik_paw_back.L":  [(765, 771), (773, 780), (804, 811), (820, 826), (829, 835)],
+        "ik_paw_front.R": [(767, 773), (778, 784), (798, 805), (818, 824), (829, 835)],
+        "ik_paw_back.R":  [(768, 774), (776, 783), (791, 798), (816, 822), (826, 833)],
+        "ik_paw_front.L": [(772, 779), (786, 793), (810, 816), (824, 830)],
+    }
+
+    # Precomputar origen y destino en el mundo de cada paso para continuidad exacta sin saltos
+    pasos_info = {}
+    for h, ventanas in calendario.items():
+        pos_prev = pata_actual[h].copy()
+        lista = []
+        for fs, fe in ventanas:
+            dest = postura_ideal_mundo(fe, h)
+            lista.append((fs, fe, pos_prev.copy(), dest.copy()))
+            pos_prev = dest
+        pasos_info[h] = lista
+
+    def evaluar_pata(h, f):
+        pos = pata_actual[h]
+        for fs, fe, orig, dest in pasos_info[h]:
+            if f < fs:
+                return pos, 0.0, 0.0
+            if fs <= f <= fe:
+                u = (f - fs) / (fe - fs) if fe > fs else 1.0
+                su = _suave(u)
+                elev = math.sin(math.pi * u)
+                # Altura de paso proporcional al desplazamiento (mínimo 2,6 cm para leerse claro)
+                d_xy = (dest - orig).length
+                alto = min(0.042, max(0.026, 0.022 + 0.10 * d_xy))
+                pt = orig.lerp(dest, su) + Vector((0.0, 0.0, alto * elev))
+                return pt, -22.0 * elev, elev
+            pos = dest
+        return pos, 0.0, 0.0
+
+    # Hornear cuadro por cuadro 761..836 con patas bloqueadas en el mundo
+    cabeza_en = {}
+    for f in range(761, 837):
+        x = _interpolar_tramos(f, cx_k)
+        y = _interpolar_tramos(f, cy_k)
+        r = _interpolar_tramos(f, rm_k)
+        cz = _interpolar_tramos(f, cz_k)
+        patas_m = {}
+        activos = {}
+        for h in huesos_pata:
+            pt, rx, elev = evaluar_pata(h, f)
+            patas_m[h] = (pt, rx)
+            if elev > 0.01:
+                activos[h] = elev
+        # Leve vaivén vertical natural con cada zancada
+        bob_z = -0.004 * sum(activos.values())
+        caricia_cabeza(
+            negra, x, y, r,
+            avance_cuello=_interpolar_tramos(f, av_k),
+            pitch_deg=_interpolar_tramos(f, pit_k),
+            roll_deg=_interpolar_tramos(f, rol_k),
+            yaw_deg=_interpolar_tramos(f, yaw_k),
+            squint=_interpolar_tramos(f, sq_k),
+            oreja_atras=_interpolar_tramos(f, or_k),
+            cog_z=cz + bob_z,
+            patas_mundo=patas_m,
+            pasos_activos=activos,
+            peso_caricia=_interpolar_tramos(f, w_car_k),
+        )
+        # Al girar de ida y vuelta, Negra mantiene la vista puesta en Café
+        if f <= 780 or f >= 822:
+            mirar(negra, cabeza_de(cafe))
+        clave(negra, f)
+        if f in (774, 786, 796, 806, 816, 832):
+            cabeza_en[f] = cabeza_de(negra).copy()
+
+    # Negra vuelve a acomodarse en esfinge con la cola hacia el lado opuesto a Café (lado=-1)
+    pose_en(negra, 842, esfinge, *NEGRA_BANO, rumbo_puerta, -1)
+    con(negra, 844, lambda: mirar(negra, cabeza_de(cafe)))
+
+    # Reacción de Café siguiendo a Negra con la mirada y entrecerrando su único ojo durante el roce
+    con(cafe, 774, lambda: mirar(cafe, cabeza_en[774]))
+    clave(cafe, 784)
+    con(cafe, 796, lambda: (mirar(cafe, cabeza_en[796] + Vector((0, 0, -0.01))), fijar_ojos(cafe, squint=0.55)))
+    con(cafe, 806, lambda: (mirar(cafe, cabeza_en[806] + Vector((0, 0, 0.01))), fijar_ojos(cafe, squint=0.72)))
+    con(cafe, 816, lambda: (mirar(cafe, cabeza_en[816]), fijar_ojos(cafe, squint=0.25)))
+    con(cafe, 832, lambda: (mirar(cafe, cabeza_en[832]), fijar_ojos(cafe, squint=0.0)))
+
+
+def _pose_salto_dinamico(arm, x, y, z, rumbo, cabeceo, cog_y, cog_z, flex,
+                         fl_loc, fr_loc, bl_loc, br_loc,
+                         rot_f=0.0, rot_b=0.0, garras_f=0.0, puff=0.0,
+                         oreja_atras=0.5, boca_v=0.0, cola_modo="atras", mirar_pt=None):
+    """Pose paramétrica de salto/aterrizaje (impulso, extensión aérea, alcance y amortiguación)."""
+    ubicar(arm, x, y, z, rumbo, cabeceo)
+    loc, rot = arm.location.copy(), arm.rotation_euler.copy()
+    GP.reposo(arm)
+    retraer_garras(arm)
+    GP.mover_a(arm, "cog", Vector((0.0, cog_y, cog_z)), rot_x_deg=0.0)
+    GP.doblar_columna(arm, flexion=flex, lateral=0.0)
+    GP.mover_a(arm, "ik_paw_front.L", fl_loc, rot_x_deg=rot_f)
+    GP.mover_a(arm, "ik_paw_front.R", fr_loc, rot_x_deg=rot_f)
+    GP.mover_a(arm, "ik_paw_back.L", bl_loc, rot_x_deg=rot_b)
+    GP.mover_a(arm, "ik_paw_back.R", br_loc, rot_x_deg=rot_b)
+    GP.poner_cola(arm, cola_modo, puff=puff)
+    arm["erizado"] = puff * 0.75
+    arm["claws_front_L"] = garras_f
+    arm["claws_front_R"] = garras_f
+    orejas(arm, oreja_atras)
+    boca(arm, boca_v)
+    fijar_ojos(arm, blink=0.0, squint=0.0, wide=0.45, pupila=0.90)
+    if mirar_pt is not None:
+        mirar(arm, mirar_pt)
+    arm.update_tag()
+    bpy.context.view_layer.update()
+    arm.location, arm.rotation_euler = loc, rot
+
+
+def animar_salto_al_hocico(s, negra, drag):
+    """Salto realista de Negra al hocico del dragón (1026..1052):
+    agachada de impulso -> empuje con patas traseras extendidas -> arco aéreo estirado ->
+    extensión delantera para alcanzar el hocico -> aterrizaje y amortiguación con las 4 patas."""
+    p_dest, r_dest, cab_dest = sobre_la_cabeza(drag, 1043)
+    inicio = Vector((-0.30, 0.55, 0.0))
+    r_salto = hacia(p_dest.x - inicio.x, p_dest.y - inicio.y)
+    # Posiciones anatómicas de apoyo en el piso al despegar (fijas en el mundo durante el impulso)
+    ubicar(negra, inicio.x, inicio.y, 0.0, r_salto)
+    huesos = ("ik_paw_front.L", "ik_paw_front.R", "ik_paw_back.L", "ik_paw_back.R")
+    base_loc = {h: Vector((negra.data.bones[h].head_local.x, negra.data.bones[h].head_local.y, 0.012)) for h in huesos}
+    # Patas plantadas al agacharse (traseras ligeramente metidas adelante listas para impulsarse)
+    crouch_loc = {
+        "ik_paw_front.L": Vector((base_loc["ik_paw_front.L"].x * 1.15, -0.125, 0.012)),
+        "ik_paw_front.R": Vector((base_loc["ik_paw_front.R"].x * 1.15, -0.125, 0.012)),
+        "ik_paw_back.L":  Vector((base_loc["ik_paw_back.L"].x * 1.15,   0.105, 0.012)),
+        "ik_paw_back.R":  Vector((base_loc["ik_paw_back.R"].x * 1.15,   0.105, 0.012)),
+    }
+    patas_suelo_w = {h: negra.matrix_world @ crouch_loc[h] for h in huesos}
+
+    # 1) Anticipación / agachada de impulso (1026..1031): baja el cuerpo cargando los cuartos traseros
+    for f in range(1027, 1032):
+        u = _suave((f - 1026) / 5.0)
+        cog_z = 0.215 - 0.105 * u      # baja hasta 0.110 m bien agachada
+        cog_y = -0.010 + 0.048 * u     # carga el peso hacia las patas traseras
+        flex = 16.0 * u                # lomo recogido listo para resorte
+        cab = -12.0 * u                # mira hacia arriba al hocico del dragón
+        _pose_salto_dinamico(
+            negra, inicio.x, inicio.y, 0.0, r_salto, cab, cog_y, cog_z, flex,
+            base_loc["ik_paw_front.L"].lerp(crouch_loc["ik_paw_front.L"], u),
+            base_loc["ik_paw_front.R"].lerp(crouch_loc["ik_paw_front.R"], u),
+            base_loc["ik_paw_back.L"].lerp(crouch_loc["ik_paw_back.L"], u),
+            base_loc["ik_paw_back.R"].lerp(crouch_loc["ik_paw_back.R"], u),
+            garras_f=0.4 * u, puff=0.35 * u, oreja_atras=0.75, cola_modo="atras", mirar_pt=p_dest,
+        )
+        clave(negra, f)
+
+    # 2) Despegue explosivo + vuelo en arco + alcance con patas extendidas (1032..1042)
+    #    En 1032-1033 las patas traseras siguen empujando contra el suelo mientras despega el pecho;
+    #    en 1034-1038 vuela estirada; en 1039-1042 extiende las patas delanteras hacia el hocico.
+    for f in range(1032, 1043):
+        u = (f - 1032) / 11.0  # 0.0 -> 0.91 (aterriza en 1043)
+        # Curva horizontal suave + arco parabólico de salto
+        p = inicio.lerp(p_dest, u)
+        z_arco = p.z + 0.30 * 4.0 * u * (1.0 - u)
+        # Rotación gradual hacia el rumbo final sobre el hocico
+        dr = ((r_dest - r_salto + 180.0) % 360.0) - 180.0
+        r_f = r_salto + dr * _suave(max(0.0, (u - 0.35) / 0.65))
+
+        if f <= 1033:
+            # Empuje explosivo: patas traseras empujando en el piso, delanteras ya se lanzan arriba-adelante
+            k = (f - 1031) / 2.0  # 0.5, 1.0
+            cab = -12.0 - 20.0 * k  # nariz arriba (-32°)
+            ubicar(negra, p.x, p.y, z_arco, r_f, cab)
+            bl_l = a_local(negra, patas_suelo_w["ik_paw_back.L"])
+            br_l = a_local(negra, patas_suelo_w["ik_paw_back.R"])
+            fl_l = Vector((0.032, -0.215 - 0.045 * k, 0.085 + 0.055 * k))
+            fr_l = Vector((-0.032, -0.215 - 0.045 * k, 0.085 + 0.055 * k))
+            _pose_salto_dinamico(
+                negra, p.x, p.y, z_arco, r_f, cab, -0.025, 0.195 + 0.02 * k, -10.0 * k,
+                fl_l, fr_l, bl_l, br_l, rot_f=-28.0, rot_b=32.0,
+                garras_f=0.9, puff=0.45, oreja_atras=0.85, boca_v=0.25, cola_modo="atras", mirar_pt=p_dest,
+            )
+        else:
+            # Fase aérea (1034..1042): de nariz arriba estirada (-30°) a descenso alcanzando con patas (+14°)
+            v = (f - 1034) / 8.0  # 0..1
+            cab = -30.0 * (1.0 - v) + (cab_dest + 14.0) * v
+            flex = -12.0 * (1.0 - v) + 4.0 * v
+            # Delanteras: siempre bien extendidas adelante buscando el hocico, bajando en la segunda mitad
+            fl_l = Vector((0.034, -0.255 + 0.055 * v, 0.135 * (1.0 - v) + 0.005 * v))
+            fr_l = Vector((-0.034, -0.255 + 0.055 * v, 0.135 * (1.0 - v) + 0.005 * v))
+            # Traseras: primero extendidas atrás del impulso, luego recogen suavemente hacia abajo para caer
+            bl_l = Vector((0.036, 0.255 * (1.0 - v) + 0.135 * v, 0.055 * (1.0 - v) + 0.035 * v))
+            br_l = Vector((-0.036, 0.255 * (1.0 - v) + 0.135 * v, 0.055 * (1.0 - v) + 0.035 * v))
+            rot_f = -25.0 * (1.0 - v) + (-8.0) * v
+            rot_b = 35.0 * (1.0 - v) + (-10.0) * v
+            _pose_salto_dinamico(
+                negra, p.x, p.y, z_arco, r_f, cab, -0.020, 0.215, flex,
+                fl_l, fr_l, bl_l, br_l, rot_f=rot_f, rot_b=rot_b,
+                garras_f=1.0, puff=0.5, oreja_atras=0.95, boca_v=0.35, cola_modo="atras", mirar_pt=p_dest,
+            )
+        clave(negra, f)
+
+    # 3) Aterrizaje y amortiguación real sobre el hocico del dragón (1043..1051):
+    #    Medimos por raycast la altura real de la piel del dragón bajo patas delanteras (cresta
+    #    frontal/cejas) y traseras (puente nasal) para apoyar las 4 patas SIN atravesar la piel.
+    p_ref, r_ref, cab_ref = sobre_la_cabeza(drag, 1050)
+    ubicar(negra, p_ref.x, p_ref.y, p_ref.z, r_ref, cab_ref)
+    dg = bpy.context.evaluated_depsgraph_get()
+    dc = bpy.data.objects.get("Dragon_Cuerpo")
+    fl_z_ap, fr_z_ap, bl_z_ap, br_z_ap = 0.085, 0.085, 0.015, 0.015
+    if dc is not None:
+        dc_ev = dc.evaluated_get(dg)
+        inv_dc = dc_ev.matrix_world.inverted()
+        abajo_dc = (inv_dc.to_3x3() @ (negra.matrix_world.to_3x3() @ Vector((0, 0, -1)))).normalized()
+        arriba_w = (negra.matrix_world.to_3x3() @ Vector((0, 0, 1))).normalized()
+        def _altura_piel_pata(lx, ly, fallback):
+            pw = negra.matrix_world @ Vector((lx, ly, 0.0))
+            ok, loc_h, _, _ = dc_ev.ray_cast(inv_dc @ (pw + arriba_w * 0.35), abajo_dc)
+            if ok:
+                loc_n = a_local(negra, dc_ev.matrix_world @ loc_h)
+                return max(0.014, loc_n.z + 0.016)
+            return fallback
+        fl_z_ap = _altura_piel_pata( 0.042, -0.125, 0.085)
+        fr_z_ap = _altura_piel_pata(-0.042, -0.125, 0.085)
+        bl_z_ap = _altura_piel_pata( 0.044,  0.125, 0.015)
+        br_z_ap = _altura_piel_pata(-0.044,  0.125, 0.015)
+    cog_base = max(0.165, max(fl_z_ap, fr_z_ap) + 0.105)
+    cz_land = [
+        (1043, cog_base + 0.070),
+        (1044, cog_base + 0.032),
+        (1046, cog_base - 0.028),
+        (1049, cog_base),
+        (1051, cog_base + 0.005),
+    ]
+    fl_z_k  = [(1043, fl_z_ap + 0.008), (1044, fl_z_ap), (1051, fl_z_ap)]
+    fr_z_k  = [(1043, fr_z_ap + 0.008), (1044, fr_z_ap), (1051, fr_z_ap)]
+    bl_z_k  = [(1043, bl_z_ap + 0.042), (1044, bl_z_ap), (1051, bl_z_ap)]
+    br_z_k  = [(1043, br_z_ap + 0.042), (1044, br_z_ap), (1051, br_z_ap)]
+    fl_y_k  = [(1043, -0.150), (1045, -0.132), (1051, -0.125)]
+    bl_y_k  = [(1043, 0.140), (1046, 0.125), (1051, 0.125)]
+    flex_k  = [(1043, -2.0), (1046, 14.0), (1051, 9.0)]
+
+    for f in range(1043, 1052):
+        p, rumbo, cab = sobre_la_cabeza(drag, f)
+        cz = _interpolar_tramos(f, cz_land)
+        fy = _interpolar_tramos(f, fl_y_k)
+        by = _interpolar_tramos(f, bl_y_k)
+        _pose_salto_dinamico(
+            negra, p.x, p.y, p.z, rumbo, cab, -0.015, cz, _interpolar_tramos(f, flex_k),
+            Vector((0.042, fy, _interpolar_tramos(f, fl_z_k))),
+            Vector((-0.042, fy, _interpolar_tramos(f, fr_z_k))),
+            Vector((0.044, by, _interpolar_tramos(f, bl_z_k))),
+            Vector((-0.044, by, _interpolar_tramos(f, br_z_k))),
+            rot_f=-14.0 if f == 1043 else -8.0, rot_b=-12.0 if f == 1043 else 0.0,
+            garras_f=1.0, puff=0.55, oreja_atras=1.0, boca_v=0.5, cola_modo="atras",
+        )
+        clave(negra, f)
+
+
+def animar_voltereta_y_caida(s, negra, drag):
+    """Voltereta de Negra al estornudo del dragón (1233..1276):
+    sale disparada -> giro 360° en el aire -> reflejo felino extendiendo las 4 patas hacia el suelo ->
+    aterrizaje amortiguado con patas fijas en el piso -> rebote a guardia erizada."""
+    p0, r0, cab0 = sobre_la_cabeza(drag, 1233)
+    aterriza = Vector((0.02, 0.28, 0.0))
+    final_xy = Vector((0.08, 0.25, 0.0))
+    r_fin = hacia(-1.4, 0.55)
+    dr = ((r_fin - r0 + 180.0) % 360.0) - 180.0
+
+    # 1) Vuelo + voltereta 360° (1233..1250):
+    #    - 1233..1236: lanzada con patas abiertas del susto
+    #    - 1237..1245: voltereta rápida completando el giro antes de tocar el piso
+    #    - 1246..1250: ya derecha en el aire, extiende las 4 patas hacia abajo buscando el suelo
+    for f in range(1233, 1251):
+        u = (f - 1233) / 18.0  # 0.0 -> 0.944 (toca suelo en 1251)
+        p = p0.lerp(aterriza, u)
+        z_arco = p.z + 0.34 * 4.0 * u * (1.0 - u)
+        r_f = r0 + dr * _suave(u)
+        # Completa los -360° para el frame 1246 y luego inclina suave +12° nariz abajo para aterrizar
+        if f <= 1246:
+            t_spin = _suave((f - 1233) / 13.0)
+            cab = cab0 - 360.0 * t_spin
+        else:
+            t_prep = _suave((f - 1246) / 4.0)
+            cab = (cab0 - 360.0) * (1.0 - t_prep) + (-360.0 + 12.0) * t_prep
+
+        if f <= 1236:
+            # Lanzamiento sorprendido: patas algo abiertas
+            k = (f - 1233) / 3.0
+            fl_l = Vector((0.048, -0.155 - 0.04 * k, 0.04 + 0.04 * k))
+            fr_l = Vector((-0.048, -0.155 - 0.04 * k, 0.04 + 0.04 * k))
+            bl_l = Vector((0.048, 0.155 + 0.04 * k, 0.04 + 0.04 * k))
+            br_l = Vector((-0.048, 0.155 + 0.04 * k, 0.04 + 0.04 * k))
+            cz, flex, rf, rb = 0.20, -8.0 * k, -15.0, 20.0
+        elif f <= 1245:
+            # Pico de la voltereta: cuerpo recogido girando ágilmente
+            k = math.sin(math.pi * (f - 1236) / 9.0)
+            fl_l = Vector((0.036, -0.115 + 0.035 * k, 0.085 + 0.045 * k))
+            fr_l = Vector((-0.036, -0.115 + 0.035 * k, 0.085 + 0.045 * k))
+            bl_l = Vector((0.038, 0.115 - 0.035 * k, 0.085 + 0.045 * k))
+            br_l = Vector((-0.038, 0.115 - 0.035 * k, 0.085 + 0.045 * k))
+            cz, flex, rf, rb = 0.185, 18.0 * k, -35.0 * k, -25.0 * k
+        else:
+            # Reflejo felino de aterrizaje (1246..1250): extiende las 4 patas rectas hacia el piso!
+            k = _suave((f - 1245) / 5.0)
+            fl_l = Vector((0.036, -0.135 - 0.045 * k, 0.075 * (1.0 - k) - 0.010 * k))
+            fr_l = Vector((-0.036, -0.135 - 0.045 * k, 0.075 * (1.0 - k) - 0.010 * k))
+            bl_l = Vector((0.040, 0.125 + 0.015 * k, 0.085 * (1.0 - k) + 0.012 * k))
+            br_l = Vector((-0.040, 0.125 + 0.015 * k, 0.085 * (1.0 - k) + 0.012 * k))
+            cz, flex, rf, rb = 0.205 + 0.025 * k, -4.0 * k, -14.0 * k, -8.0 * k
+
+        _pose_salto_dinamico(
+            negra, p.x, p.y, z_arco, r_f, cab, -0.010, cz, flex,
+            fl_l, fr_l, bl_l, br_l, rot_f=rf, rot_b=rb,
+            garras_f=0.8, puff=0.85, oreja_atras=1.0, boca_v=0.45 if f < 1245 else 0.2,
+            cola_modo="erizada",
+        )
+        clave(negra, f)
+
+    # 2) Contacto con el piso + amortiguación profunda + rebote a guardia erizada (1251..1274):
+    #    - 1251: tocan las delanteras extendidas (cuerpo alto) con mínimo frenado (0.30 -> 0.35 en 2f)
+    #    - 1252..1256: apoyan las 4 patas FIJAS en el mundo y baja cog_z hasta 0.112 m amortiguando
+    #    - 1257..1274: rebota erguida hacia su pose de guardia con cola erizada (sin deslizar patas)
+    ubicar(negra, final_xy.x, final_xy.y, 0.0, r_fin, -360.0)
+    huesos = ("ik_paw_front.L", "ik_paw_front.R", "ik_paw_back.L", "ik_paw_back.R")
+    patas_fijas_w = {
+        h: negra.matrix_world @ Vector((negra.data.bones[h].head_local.x * 1.15,
+                                        negra.data.bones[h].head_local.y, 0.012))
+        for h in huesos
+    }
+    cz_k   = [(1251, 0.228), (1252, 0.185), (1255, 0.112), (1258, 0.135), (1266, 0.212), (1274, 0.215)]
+    cab_k  = [(1251, -352.0), (1253, -358.0), (1256, -360.0), (1274, -360.0)]
+    flex_k = [(1251, -4.0), (1255, 16.0), (1266, 4.0), (1274, 0.0)]
+    cy_k   = [(1251, -0.025), (1255, 0.018), (1266, -0.010), (1274, -0.010)]
+
+    for f in range(1251, 1275):
+        u_freno = _suave(min(1.0, (f - 1251) / 2.0))
+        pos = aterriza.lerp(final_xy, u_freno)
+        cab = _interpolar_tramos(f, cab_k)
+        cz = _interpolar_tramos(f, cz_k)
+        cy = _interpolar_tramos(f, cy_k)
+        ubicar(negra, pos.x, pos.y, 0.0, r_fin, cab)
+        fl_l = a_local(negra, patas_fijas_w["ik_paw_front.L"])
+        fr_l = a_local(negra, patas_fijas_w["ik_paw_front.R"])
+        # En 1251 las traseras están terminando de bajar (3.5 cm sobre el piso) y plantan en 1252
+        dz_b = 0.036 if f == 1251 else 0.0
+        bl_l = a_local(negra, patas_fijas_w["ik_paw_back.L"] + Vector((0.0, 0.0, dz_b)))
+        br_l = a_local(negra, patas_fijas_w["ik_paw_back.R"] + Vector((0.0, 0.0, dz_b)))
+        _pose_salto_dinamico(
+            negra, pos.x, pos.y, 0.0, r_fin, cab, cy, cz, _interpolar_tramos(f, flex_k),
+            fl_l, fr_l, bl_l, br_l,
+            rot_f=-6.0 if f == 1251 else 0.0, rot_b=-14.0 if f == 1251 else 0.0,
+            garras_f=0.7 if f <= 1256 else 0.2, puff=0.85, oreja_atras=1.0,
+            boca_v=0.35 if f <= 1260 else 0.15, cola_modo="erizada",
+        )
+        clave(negra, f)
+
+    # Envolver -360° -> 0° en X sin giro intermedio para el resto del corto (1275+)
+    negra.rotation_euler.x = 0.0
+    negra.keyframe_insert("rotation_euler", index=0, frame=1275)
+    if negra.animation_data and negra.animation_data.action:
+        for fc in curvas(negra.animation_data.action):
+            if fc.data_path == "rotation_euler" and fc.array_index == 0:
+                for kp in fc.keyframe_points:
+                    if abs(kp.co.x - 1274.0) < 0.1:
+                        kp.interpolation = "CONSTANT"
+
+
+def animar_saltito_atras(arm, f0, f1, desde, hasta, rumbo, alto=0.09, puff=0.9):
+    """Saltito reactivo hacia atrás (para Café al estornudo) con extensión y amortiguación real."""
+    a, b = Vector((desde[0], desde[1], 0.0)), Vector((hasta[0], hasta[1], 0.0))
+    ubicar(arm, b.x, b.y, 0.0, rumbo)
+    huesos = ("ik_paw_front.L", "ik_paw_front.R", "ik_paw_back.L", "ik_paw_back.R")
+    base_b = {h: Vector((arm.data.bones[h].head_local.x, arm.data.bones[h].head_local.y, 0.012)) for h in huesos}
+    # 1) Vuelo corto hacia atrás (f0..f1-4)
+    f_land = f1 - 4
+    for f in range(f0, f_land + 1):
+        u = (f - f0) / max(1, f_land - f0)
+        p = a.lerp(b, _suave(u))
+        z = alto * 4.0 * u * (1.0 - u)
+        ext = math.sin(math.pi * u)
+        cab = -10.0 * ext
+        fl_l = base_b["ik_paw_front.L"] + Vector((0, -0.04 * ext, 0.03 * ext))
+        fr_l = base_b["ik_paw_front.R"] + Vector((0, -0.04 * ext, 0.03 * ext))
+        bl_l = base_b["ik_paw_back.L"]  + Vector((0,  0.04 * ext, 0.02 * ext))
+        br_l = base_b["ik_paw_back.R"]  + Vector((0,  0.04 * ext, 0.02 * ext))
+        _pose_salto_dinamico(
+            arm, p.x, p.y, z, rumbo, cab, -0.01, 0.205, 8.0 * ext,
+            fl_l, fr_l, bl_l, br_l, garras_f=0.4, puff=puff, oreja_atras=1.0, cola_modo="erizada",
+        )
+        clave(arm, f)
+    # 2) Amortiguación al tocar el suelo (f_land+1..f1)
+    for f in range(f_land + 1, f1 + 1):
+        u = (f - f_land) / max(1, f1 - f_land)
+        dip = math.sin(math.pi * u)
+        _pose_salto_dinamico(
+            arm, b.x, b.y, 0.0, rumbo, 0.0, -0.01, 0.215 - 0.065 * dip, 10.0 * dip,
+            base_b["ik_paw_front.L"], base_b["ik_paw_front.R"],
+            base_b["ik_paw_back.L"], base_b["ik_paw_back.R"],
+            garras_f=0.2, puff=puff, oreja_atras=1.0, cola_modo="erizada",
+        )
+        clave(arm, f)
 
 
 # Movimientos: claves cuadro a cuadro.
@@ -1337,12 +1787,11 @@ def recorrido(camino):
     return en, total
 
 
-def correr(arm, f0, f1, camino, nombre="run", derrape=None, periodo=None):
-    """Corre (o camina, con nombre="Walk") por la polilínea de f0 a f1 a velocidad pareja.
-    derrape = (desde, hasta, grados): el cuerpo gira antes que la trayectoria, como al patinar.
-    periodo: cuadros por ciclo; más corto para caminar apurada sin que las patas resbalen."""
+def correr(arm, f0, f1, camino, nombre="Correr", derrape=None, periodo=None):
+    """Corre (`Correr`) o camina (`Caminar`) por la polilínea de f0 a f1 a velocidad pareja."""
     en, total = recorrido(camino)
-    ciclo = 14 if nombre == "run" else 27  # largo de la acción del modelo
+    es_correr = nombre in ("Correr", "run")
+    ciclo = 10 if es_correr else 24
     periodo = periodo or ciclo
     for f in range(f0, f1 + 1):
         u = (f - f0) / (f1 - f0)
@@ -1352,18 +1801,18 @@ def correr(arm, f0, f1, camino, nombre="run", derrape=None, periodo=None):
         rumbo = hacia(dd.x, dd.y)
         if derrape and derrape[0] <= f <= derrape[1]:
             rumbo += derrape[2] * math.sin(math.pi * (f - derrape[0]) / (derrape[1] - derrape[0]))
-        carrera(arm, p.x, p.y, rumbo, 1 + ((f - f0) * ciclo / periodo) % ciclo, nombre=nombre)
+        carrera(arm, p.x, p.y, rumbo, 1.0 + ((f - f0) * ciclo / periodo) % ciclo, nombre=nombre)
         clave(arm, f)
 
 
 def saltar(arm, f0, f1, desde, hasta, alto, rumbo, vuelta=0):
-    """Salto en arco entre dos puntos (x, y, z del piso), con las patas estiradas. vuelta: grados de
-    giro hacia atrás en el aire (una voltereta)."""
+    """Salto en arco entre dos puntos (x, y, z del piso), con las patas estiradas."""
     a, b = Vector(desde), Vector(hasta)
     for f in range(f0, f1 + 1):
         u = (f - f0) / (f1 - f0)
         p = a.lerp(b, u)
-        carrera(arm, p.x, p.y, rumbo, ACCIONES["salto"], piso=p.z + 4 * alto * u * (1 - u), cabeceo=vuelta * u)
+        carrera(arm, p.x, p.y, rumbo, ACCIONES["salto"], piso=p.z + 4 * alto * u * (1 - u),
+                cabeceo=vuelta * u, nombre="Correr")
         clave(arm, f)
 
 
@@ -1381,22 +1830,29 @@ def con(arm, f, cambio):
 
 
 def respiracion(arm, fase):
-    """Respira tranquila; jadea después de correr (escenas 3 y 5) y se calma en la espera."""
+    """Respira tranquila en el hueso `breathing`; jadea después de correr (escenas 3 y 5)."""
     def ventana(a, b):
         return f"max(0, min(min(1, (frame - {a}) / 10), ({b} - frame) / 30))"
-    fc = arm.pose.bones["Spine_controller_1"].driver_add("location", 1)
-    fc.driver.expression = (f"0.12 * sin(frame / 14 + {fase}) + 0.1 * sin(frame / 3.2 + {fase}) * "
+    pb = arm.pose.bones["breathing"]
+    try:
+        pb.driver_remove("location", 1)
+    except Exception:
+        pass
+    fc = pb.driver_add("location", 1)
+    fc.driver.expression = (f"-0.0028 * (0.5 + 0.5 * sin(frame / 14 + {fase}))"
+                            f" - 0.0024 * (0.5 + 0.5 * sin(frame / 3.2 + {fase})) * "
                             f"({ventana(600, 960)} + {ventana(1290, 1820)})")
 
 
-def entrecerrar(arm, f, cuanto):
-    """El ojo abierto de una gata se entrecierra (0: abierto; 1: casi cerrado). Clave en f."""
-    for ojo in arm.children:
-        nodos = ojo.active_material.node_tree.nodes if ojo.active_material else {}
-        if "entrecerrar" in nodos:
-            v = nodos["entrecerrar"].outputs[0]
-            v.default_value = 2.0 * (1 - cuanto)  # altura (normal z) desde la que tapa el párpado
-            v.keyframe_insert("default_value", frame=f)
+def entrecerrar(arm, f, cuanto, parpadeo_real=False):
+    """Entrecierra (squint) o cierra (blink) los ojos reales del modelo. Clave en f."""
+    tuerta = es_tuerta_der(arm)
+    prop_base = "blink" if parpadeo_real else "squint"
+    arm[f"{prop_base}_L"] = float(cuanto)
+    arm.keyframe_insert(f'["{prop_base}_L"]', frame=f)
+    if not tuerta:
+        arm[f"{prop_base}_R"] = float(cuanto)
+        arm.keyframe_insert(f'["{prop_base}_R"]', frame=f)
 
 
 def angulo_puerta(bisagra, f):
@@ -1413,79 +1869,60 @@ def cerrar_puerta(bisagra):
 
 
 def sobre_la_cabeza(drag, f):
-    """Dónde va Negra montada en el hocico del dragón en el cuadro f: punto, rumbo y cabeceo."""
+    """Dónde va Negra montada en el puente del hocico del Dragón Chino en el cuadro f."""
     bpy.context.scene.frame_set(f)
-    pb = drag.pose.bones["Head"]
+    pb = drag.pose.bones["head"]
     base, punta = drag.matrix_world @ pb.head, drag.matrix_world @ pb.tail
     d = (punta - base).normalized()
-    p = base.lerp(punta, 0.62) + Vector((0, 0, 0.13))
+    arriba = (drag.matrix_world.to_3x3() @ pb.matrix.to_3x3().col[2]).normalized()
+    p = base.lerp(punta, 0.64) + arriba * (0.125 * DRAGON_ESCALA)
     u = -d  # mira hacia los ojos del dragón
     return p, hacia(u.x, u.y), -math.degrees(math.asin(max(-1, min(1, u.z))))
 
 
 def animar_gatas(s, negra, cafe, drag, bisagra):
-    """Las escenas 2 a 6 de las dos gatas. Cada pose se arma desde el reposo; un frame_set() deja
-    los huesos como estén animados en ese cuadro, así que los cambios chicos (con) van después de la
-    pose o del frame_set que les corresponde."""
+    """Las escenas 2 a 6 de las dos gatas (sin ciclos de dependencia en `Rig_Gato`)."""
     cargar_acciones()
-    for arm, fase in ((negra, 0), (cafe, 2)):
-        for b in arm.data.bones:
-            if b.name.startswith("Tail."):
-                b.inherit_scale = "NONE"  # cola inflada sin que la escala se acumule hueso a hueso
-        respiracion(arm, fase)
     s.frame_set(420)
     clave(negra, 420)
     clave(cafe, 420)
 
-    puerta = Vector((X0, 0.65, 1.0))
-    N0, C0 = (-0.80, 1.42, 30), (-0.54, 1.44, 42)
+    puerta_pt = Vector((X0, 0.65, 1.0))
+    N0, C0 = (-0.82, 1.44, 30), (-0.54, 1.46, 42)
 
     # Escena 2. Miran la puerta con las orejas atrás, saltan del sofá y corren al baño.
     for arm, (x, y, g), lado in ((negra, N0, 1), (cafe, C0, -1)):
         pose_en(arm, 458, esfinge, x, y, g, lado, piso=SOFA)
         esfinge(arm, x, y, g, lado, piso=SOFA)
-        mirar(arm, puerta)
-        orejas(arm, 1)
+        mirar(arm, puerta_pt)
+        orejas(arm, 1.0)
+        fijar_ojos(arm, blink=0.0, squint=0.0, wide=0.65, pupila=0.95)
         clave(arm, 468)
         clave(arm, 522)
-    saltar(negra, 526, 541, (-0.80, 1.42, SOFA), (-0.3, 0.85, 0), 0.12, hacia(0.5, -0.57))
-    correr(negra, 542, 600, [(-0.3, 0.85), (0.6, 0.25), (1.75, -0.36), (2.2, -0.45), (2.75, -0.5), (3.4, -0.75), (3.85, -1.12)],
-           derrape=(578, 592, 38))
-    saltar(cafe, 530, 545, (-0.54, 1.44, SOFA), (-0.05, 0.95, 0), 0.12, hacia(0.5, -0.57))
-    correr(cafe, 546, 606, [(-0.05, 0.95), (0.75, 0.1), (1.8, -0.43), (2.2, -0.5), (2.75, -0.58), (3.3, -0.95), (3.95, -1.42)],
-           derrape=(584, 598, 42))
+    clave(cafe, 533)  # Café reacciona un instante después de Negra para no chocar en la corrida
+    saltar(negra, 526, 539, (-0.82, 1.44, SOFA), (-0.42, 0.72, 0), 0.12, hacia(0.40, -0.72))
+    correr(negra, 540, 595, [(-0.42, 0.72), (0.55, 0.08), (1.70, -0.42), (2.25, -0.40), (2.75, -0.40), (3.40, -0.72), (3.85, -1.12)],
+           derrape=(560, 572, 30))
+    saltar(cafe, 535, 549, (-0.54, 1.46, SOFA), (0.02, 0.92, 0), 0.12, hacia(0.56, -0.54))
+    correr(cafe, 550, 610, [(0.02, 0.92), (0.85, 0.25), (1.72, -0.44), (2.25, -0.40), (2.75, -0.45), (3.25, -1.18), (3.95, -1.42)],
+           derrape=(568, 580, 32))
     a_puerta = lambda p: hacia(2.5 - p[0], -0.2 - p[1])  # noqa: E731
-    pose_en(negra, 612, esfinge, *NEGRA_BANO, a_puerta(NEGRA_BANO), 1)
-    pose_en(cafe, 618, esfinge, *CAFE_BANO, a_puerta(CAFE_BANO), -1)
+    pose_en(negra, 608, esfinge, *NEGRA_BANO, a_puerta(NEGRA_BANO), -1)
+    pose_en(cafe, 620, esfinge, *CAFE_BANO, a_puerta(CAFE_BANO), -1)
     for arm in (negra, cafe):
-        con(arm, 640, lambda arm=arm: orejas(arm, 1))
+        con(arm, 640, lambda arm=arm: orejas(arm, 1.0))
 
-    # Escena 3. Escondidas, se miran; Negra le da un cabezazo a Café, Café entrecierra su ojo y se
-    # paran con la cola en alto.
+    # Escena 3. Escondidas en el baño, se miran; Negra se incorpora dando pasos reales sobre el piso,
+    # gira y camina suavemente haciendo la caricia felina de marcaje (frente -> oreja -> mejilla ->
+    # cuello) sobre Café, vuelve dando pasos a su lugar; Café entrecierra su único ojo decidida y
+    # ambas se paran con la cola en alto.
     for arm in (negra, cafe):
         clave(arm, 760)
-    con(negra, 772, lambda: mirar(negra, cabeza_de(cafe)))
-    con(cafe, 774, lambda: mirar(cafe, cabeza_de(negra)))
-    clave(negra, 790)
-    clave(cafe, 792)
-    cab_cafe, cab_negra = cabeza_de(cafe), cabeza_de(negra)
-    hacia_cafe = (cab_cafe - cab_negra).normalized()
-
-    def cabezazo():
-        negra.location += Vector((hacia_cafe.x, hacia_cafe.y, 0)) * 0.05
-        bpy.context.view_layer.update()
-        mirar(negra, cab_cafe - Vector((0, 0, 0.05)))
-    con(negra, 800, cabezazo)
-    con(cafe, 801, lambda: mirar(cafe, cab_negra + Vector((0, 0, 0.04))))
-    clave(negra, 810)
-    clave(cafe, 811)
-    pose_en(negra, 822, esfinge, *NEGRA_BANO, a_puerta(NEGRA_BANO), 1)
-    con(negra, 823, lambda: mirar(negra, cabeza_de(cafe)))
-    con(cafe, 824, lambda: mirar(cafe, cab_negra))
+    animar_caricia_3b(s, negra, cafe, a_puerta(NEGRA_BANO))
     clave(cafe, 845)
-    con(cafe, 856, lambda: (mirar(cafe, Vector((2.5, -0.2, 0.3))), orejas(cafe, 0)))
-    entrecerrar(cafe, 850, 0)
-    entrecerrar(cafe, 861, 0.97)
+    con(cafe, 856, lambda: (mirar(cafe, Vector((2.5, -0.2, 0.3))), orejas(cafe, 0.0)))
+    entrecerrar(cafe, 850, 0.0)
+    entrecerrar(cafe, 861, 0.85)  # mirada decidida con su único ojo
     for arm, (x, y) in ((negra, NEGRA_BANO), (cafe, CAFE_BANO)):
         clave(arm, 905)
         pose_en(arm, 918, parada, x, y, a_puerta((x, y)))
@@ -1497,63 +1934,49 @@ def animar_gatas(s, negra, cafe, drag, bisagra):
     correr(negra, 966, 1020, [NEGRA_BANO, (3.2, -0.6), (2.4, -0.45), (1.55, -0.45), (0.75, 0.15), (-0.3, 0.55)])
     correr(cafe, 970, 1024, [CAFE_BANO, (3.3, -0.75), (2.4, -0.5), (1.55, -0.5), (0.7, 0.0), (-0.4, 0.3)])
     s.frame_set(1030)
-    hocico = drag.matrix_world @ drag.pose.bones["Head"].tail
+    hocico = drag.matrix_world @ drag.pose.bones["head"].tail
     pose_en(negra, 1026, parada, -0.3, 0.55, hacia(hocico.x + 0.3, hocico.y - 0.55), cola="arriba")
     pose_en(cafe, 1030, parada, -0.4, 0.3, hacia(hocico.x + 0.4, hocico.y - 0.3), cola="arriba")
-    # El Pivot de Spine apunta a su hijo Spine.001 (ciclo del rig): con el cuerpo inclinado (montada,
-    # sentada) cada evaluación parte de la anterior y diverge, y el cuerpo se estira metros. Se apaga
-    # desde el corte a la escena 4; las escenas 1 a 3 ya están renderizadas con él.
-    for arm in (negra, cafe):
-        pivot = next(c for c in arm.pose.bones["Spine"].constraints if c.type == "PIVOT")
-        for f, v in ((960.4, pivot.influence), (960.6, 0)):
-            pivot.influence = v
-            pivot.keyframe_insert("influence", frame=f)
-    p, rumbo, cab = sobre_la_cabeza(drag, 1043)
-    clave(negra, 1029)
-    saltar(negra, 1030, 1042, (-0.3, 0.55, 0), (p.x, p.y, p.z), 0.28, hacia(hocico.x + 0.3, hocico.y - 0.55))
-    esfinge(negra, p.x, p.y, rumbo, 1, piso=p.z, cabeceo=cab)
-    orejas(negra, 1)
-    clave(negra, 1043)
-    for f in range(1044, 1233):  # va montada: sigue a la cabeza cuadro a cuadro
+    animar_salto_al_hocico(s, negra, drag)
+    for f in range(1052, 1233):  # va montada aferrada con las 4 patas: sigue a la cabeza cuadro a cuadro
         p, rumbo, cab = sobre_la_cabeza(drag, f)
-        ubicar(negra, p.x, p.y, p.z - PISO * ESCALA, rumbo, cab)
+        ubicar(negra, p.x, p.y, p.z, rumbo, cab)
         clave(negra, f, huesos=False)
     clave(negra, 1232)
-    p, rumbo, _ = sobre_la_cabeza(drag, 1233)
-    saltar(negra, 1233, 1250, (p.x, p.y, p.z), (0.1, 0.15, 0), 0.3, rumbo, vuelta=-360)
-    pose_en(negra, 1262, esfinge, 0.35, 0.05, hacia(-1.2, 0.5), 1)
-    pose_en(negra, 1284, parada, 0.35, 0.05, hacia(-1.4, 0.6), cola="arriba", inflada=1.6)
+    animar_voltereta_y_caida(s, negra, drag)
+    pose_en(negra, 1284, parada, 0.08, 0.25, hacia(-1.4, 0.55), cola="arriba", inflada=1.6)
     clave(negra, 1290)
 
     # Café: zarpazos a la nariz (tres), luego le bufa.
     s.frame_set(1072)
-    punta = drag.matrix_world @ drag.pose.bones["Head"].tail
+    punta = drag.matrix_world @ drag.pose.bones["head"].tail
     al_hocico = Vector((punta.x + 0.4, punta.y - 0.3, 0)) - Vector((punta.x, punta.y, 0))
-    apoyo = Vector((punta.x, punta.y, 0)) + al_hocico.normalized() * 0.2
+    apoyo = Vector((punta.x, punta.y, 0)) + al_hocico.normalized() * 0.22
     r_cafe = hacia(-al_hocico.x, -al_hocico.y)
     clave(cafe, 1062)
     pose_en(cafe, 1068, rampante, apoyo.xy, r_cafe)
     for f0 in (1072, 1084, 1096):
         s.frame_set(f0)
-        punta = drag.matrix_world @ drag.pose.bones["Head"].tail
+        punta = drag.matrix_world @ drag.pose.bones["head"].tail
         lat = Matrix.Rotation(math.radians(r_cafe), 3, "Z") @ Vector((1, 0, 0))
-        punta += Vector((0, 0, 0.08))  # la nariz está sobre el hueso
-        for df, (l, z) in ((0, (-0.06, 0.08)), (3, (0.0, 0.03)), (6, (0.07, -0.02))):
+        punta += Vector((0, 0, 0.04))  # bulbo nasal del Dragón Chino
+        for df, (l, z) in ((0, (-0.06, 0.06)), (3, (0.0, 0.02)), (6, (0.07, -0.02))):
             pose_en(cafe, f0 + df, rampante, apoyo.xy, r_cafe, garra=punta + lat * l + Vector((0, 0, z)))
     pose_en(cafe, 1112, parada, apoyo.x, apoyo.y, r_cafe, cola="arriba", inflada=1.4)
-    con(cafe, 1118, lambda: (orejas(cafe, 1), mirar(cafe, drag.matrix_world @ drag.pose.bones["Head"].head)))
-    con(cafe, 1140, lambda: boca(cafe, 1))
-    con(cafe, 1150, lambda: boca(cafe, 0))
+    con(cafe, 1118, lambda: (orejas(cafe, 1.0), mirar(cafe, drag.matrix_world @ drag.pose.bones["head"].head)))
+    con(cafe, 1140, lambda: boca(cafe, 1.0))
+    con(cafe, 1150, lambda: boca(cafe, 0.0))
     clave(cafe, 1231)
-    pose_en(cafe, 1240, parada, apoyo.x + 0.35, apoyo.y - 0.3, r_cafe, cola="arriba", inflada=1.8)
+    animar_saltito_atras(cafe, 1232, 1244, (apoyo.x, apoyo.y), (apoyo.x + 0.35, apoyo.y - 0.3), r_cafe, alto=0.09, puff=1.0)
+    pose_en(cafe, 1252, parada, apoyo.x + 0.35, apoyo.y - 0.3, r_cafe, cola="arriba", inflada=1.8)
     clave(cafe, 1290)
     s.frame_set(1290)  # los zarpazos movieron el cuadro: se vuelve a la pose de cada una
     for arm in (negra, cafe):  # le bufan con la cola erizada
-        con(arm, 1298, lambda arm=arm: (orejas(arm, 1), boca(arm, 1), poner_cola(arm, COLAS["arriba"], 1.8)))
-        con(arm, 1330, lambda arm=arm: boca(arm, 0))
+        con(arm, 1298, lambda arm=arm: (orejas(arm, 1.0), boca(arm, 1.0), poner_cola(arm, "erizada", 1.8)))
+        con(arm, 1330, lambda arm=arm: boca(arm, 0.0))
         clave(arm, 1400)
-    correr(negra, 1405, 1495, [(0.35, 0.05), (-0.4, 0.3), (-1.0, 0.45)], nombre="Walk")
-    correr(cafe, 1410, 1500, [(apoyo.x + 0.35, apoyo.y - 0.3), (-0.6, 0.1), (-1.15, 0.2)], nombre="Walk")
+    correr(negra, 1405, 1495, [(0.08, 0.25), (-0.45, 0.35), (-1.0, 0.45)], nombre="Caminar")
+    correr(cafe, 1410, 1500, [(apoyo.x + 0.35, apoyo.y - 0.3), (-0.6, 0.1), (-1.15, 0.2)], nombre="Caminar")
 
     # Escena 5. Lo ven irse; detrás de la puerta (entran en el corte) la empujan hasta cerrarla y se
     # sientan jadeando, con la cola inflada.
@@ -1565,14 +1988,13 @@ def animar_gatas(s, negra, cafe, drag, bisagra):
     pose_en(cafe, 1555, parada, -1.8, 0.35, hacia(-1, 0.1), cola="arriba", inflada=1.6)
     clave(negra, 1560.4)
     clave(cafe, 1560.4)
-    for f in range(1561, CIERRE[1] + 1):  # detrás de la hoja, siguiéndola mientras gira
+    for f in range(1561, CIERRE[1] + 1):  # paradas en dos patas detrás de la hoja, empujando con ambas manos
         th = angulo_puerta(bisagra, f - 0.6 if f == 1561 else f)
         hoja, normal = Vector((math.sin(th), -math.cos(th), 0)), Vector((math.cos(th), math.sin(th), 0))
         for arm in (negra, cafe):
-            contacto = Vector((*BISAGRA, 0)) + hoja * PUSH_R[arm.name] + normal * 0.03
-            p = contacto + normal * 0.23
-            carrera(arm, p.x, p.y, hacia(-normal.x, -normal.y), 1 + (f - 1561 + (0 if arm == negra else 9)) % 27, nombre="Walk")
-            mirar(arm, contacto - Vector((0, 0, 0.1)))
+            contacto = Vector((*BISAGRA, 0)) + hoja * PUSH_R[arm.name] + normal * 0.025
+            fase_paso = (f - 1561) * 0.36 + (0.0 if arm == negra else 1.1)
+            empujando_puerta(arm, contacto, normal, fase_paso, puff=0.80)
             clave(arm, 1560.6 if f == 1561 else f)
     for arm in (negra, cafe):
         clave(arm, CIERRE[1] + 4)
@@ -1586,7 +2008,7 @@ def animar_gatas(s, negra, cafe, drag, bisagra):
         clave(arm, 1745)
         pose_en(arm, 1900, sentada, x, y, hacia(-1, 0), lado, inflada=1.0)
         clave(arm, 1950)
-    for f, arm, cambio in ((1795, negra, lambda: orejas(negra, 0)), (1830, cafe, lambda: mirar(cafe, cabeza_de(negra))),
+    for f, arm, cambio in ((1795, negra, lambda: orejas(negra, 0.0)), (1830, cafe, lambda: mirar(cafe, cabeza_de(negra))),
                            (1846, cafe, lambda: mirar(cafe, Vector((X0, 0.85, 0.3))))):
         s.frame_set(f)
         con(arm, f, cambio)
@@ -1692,24 +2114,33 @@ def bocanada(nombre, f, centro, deriva, radio, densidad, vida):
 
 
 def humo_del_dragon(s, drag):
-    """Resoplidos de las narinas y el estornudo, en la posición que tiene la cabeza en cada cuadro."""
-    def narinas(f):
-        s.frame_set(f)
-        pb = drag.pose.bones["Head"]
-        base, punta = drag.matrix_world @ pb.head, drag.matrix_world @ pb.tail
-        d = (punta - base).normalized()
-        horizontal = Vector((d.x, d.y, 0)).normalized()  # el humo sale al frente y sube: no se hunde en el piso
-        return punta + d * 0.04 + Vector((0, 0, 0.05)), horizontal
-    for i, (f, radio, densidad, vida) in enumerate([(445, 0.18, 6, 26), (468, 0.2, 6, 26), (541, 0.25, 8, 28),
-                                                     (621, 0.14, 5, 20), (637, 0.14, 5, 20), (652, 0.16, 5, 22),
-                                                     (1136, 0.2, 8, 24), (1159, 0.22, 8, 24), (1303, 0.18, 5, 26)]):
-        p, d = narinas(f)
-        bocanada(f"resoplido {i}", f, p, d * 0.25 + Vector((0, 0, 0.12)), radio, densidad * 2.5, vida)
-    p, d = narinas(1233)
-    bocanada("estornudo", 1233, p + d * 0.1 + Vector((0, 0, 0.1)), d * 0.9 + Vector((0, 0, 0.35)), 1.1, 30, 80)
+    """Humo procedural nativo por las fosas nasales del Dragón Chino + nube cómica del estornudo."""
+    # Resoplidos directos desde ambas fosas nasales (`smoke_nostril_L/R` + `nostril_flare`)
+    for f, intensidad, dur in (
+        (445, 0.85, 26), (468, 0.90, 26), (541, 0.95, 28),
+        (621, 0.75, 20), (637, 0.75, 20), (652, 0.80, 22),
+        (1136, 0.90, 24), (1159, 0.95, 24), (1231, 1.00, 36), (1303, 0.80, 26),
+    ):
+        disparar_resoplido(drag, f, intensidad=intensidad, duracion=dur)
+
+    # Destello cómico en la garganta al cargar el estornudo ("ah... ah... ¡chú!")
+    for f, glow, infl in ((1190, 0.0, 0.0), (1228, 0.45, 0.85), (1233, 0.65, 0.50), (1244, 0.0, 0.0)):
+        drag["throat_glow"] = glow
+        drag["throat_inflate"] = infl
+        drag.keyframe_insert('["throat_glow"]', frame=f)
+        drag.keyframe_insert('["throat_inflate"]', frame=f)
+
+    # Gran nube de humo del estornudo (frame 1233) saliendo del hocico
+    s.frame_set(1233)
+    pb = drag.pose.bones["head"]
+    base, punta = drag.matrix_world @ pb.head, drag.matrix_world @ pb.tail
+    d = (punta - base).normalized()
+    horizontal = Vector((d.x, d.y, 0)).normalized()
+    p = punta + d * 0.04 + Vector((0, 0, 0.04))
+    bocanada("estornudo", 1233, p + horizontal * 0.1 + Vector((0, 0, 0.1)), horizontal * 0.9 + Vector((0, 0, 0.35)), 1.1, 30, 80)
     for i, (lado, alto) in enumerate(((0.35, 0.1), (-0.3, 0.2), (0.0, 0.45))):
-        lat = Vector((-d.y, d.x, 0)) * lado
-        bocanada(f"estornudo {i}", 1234 + 2 * i, p + d * 0.2, d * 0.7 + lat + Vector((0, 0, alto)), 0.7, 25, 70)
+        lat = Vector((-horizontal.y, horizontal.x, 0)) * lado
+        bocanada(f"estornudo {i}", 1234 + 2 * i, p + horizontal * 0.2, horizontal * 0.7 + lat + Vector((0, 0, alto)), 0.7, 25, 70)
 
 
 # --- escena 7: el regreso -------------------------------------------------------------------------
@@ -1856,18 +2287,18 @@ def el_regreso(s, negra, cafe, bisagra):
     # 7A. Oyen las llaves: paran las orejas, se levantan, se apartan del barrido de la puerta y se dan
     # vuelta a mirar. Café abre su ojo (lo tenía entrecerrado desde la escena 3).
     manilla_pt = Vector((X0 + 0.06, PUERTA[0] + 0.08, 1.0))
-    entrecerrar(cafe, ESCENAS[7][0], 0.97)
-    entrecerrar(cafe, 1966, 0)
+    entrecerrar(cafe, ESCENAS[7][0], 0.85)
+    entrecerrar(cafe, 1966, 0.0)
     s.frame_set(1958)
     for arm in (negra, cafe):
-        con(arm, 1958, lambda arm=arm: (orejas(arm, 0), mirar(arm, manilla_pt)))
+        con(arm, 1958, lambda arm=arm: (orejas(arm, 0.0), mirar(arm, manilla_pt)))
     retiro = {negra: [SENTADAS["Negra"], (-1.62, 0.42), (-1.30, 0.30)],
               cafe: [SENTADAS["Café"], (-1.65, 0.80), (-1.32, 0.90)]}
     for arm, camino in retiro.items():
         x, y = camino[0]
         pose_en(arm, 1970, parada, x, y, hacia(-1, 0))
         pose_en(arm, 1975, parada, x, y, -20)  # empieza a girar por el lado de la cámara
-        correr(arm, 1977, 1999, camino, nombre="Walk", periodo=14)
+        correr(arm, 1977, 1999, camino, nombre="Caminar", periodo=14)
         x, y = camino[-1]
         al_pasillo = hacia(-2.5 - x, 0.62 - y)
         pose_en(arm, 2007, parada, x, y, al_pasillo)
@@ -1877,12 +2308,11 @@ def el_regreso(s, negra, cafe, bisagra):
         clave(arm, 2038)
 
     # 7B. Negra se le frota de costado por delante de las piernas; Café le da cabezazos a la izquierda.
-    # Sin girarle la cabeza hacia las piernas: con el giro, mirar() la agachaba hasta el zapato.
-    correr(negra, 2040, 2078, [(-1.30, 0.30), (-1.56, 0.22), (-1.64, 0.34), (-1.64, 0.48)], nombre="Walk")
-    correr(negra, 2080, 2100, [(-1.63, 0.48), (-1.50, 0.55), (-1.36, 0.48), (-1.32, 0.38)], nombre="Walk", periodo=20)
+    correr(negra, 2040, 2078, [(-1.30, 0.30), (-1.56, 0.22), (-1.64, 0.34), (-1.64, 0.48)], nombre="Caminar")
+    correr(negra, 2080, 2100, [(-1.63, 0.48), (-1.50, 0.55), (-1.36, 0.48), (-1.32, 0.38)], nombre="Caminar", periodo=20)
     pose_en(negra, 2108, parada, -1.32, 0.38, hacia(-1, 0.15), cola="arriba")
     canilla = Vector((pies["L"].x, pies["L"].y, 0.2))
-    correr(cafe, 2044, 2060, [(-1.32, 0.90), (-1.42, 0.92), (-1.50, 0.95)], nombre="Walk")
+    correr(cafe, 2044, 2060, [(-1.32, 0.90), (-1.42, 0.92), (-1.50, 0.95)], nombre="Caminar")
     hacia_pierna = canilla - Vector((-1.50, 0.95, 0.2))
     pose_en(cafe, 2064, parada, -1.50, 0.95, hacia(hacia_pierna.x, hacia_pierna.y), cola="arriba")
     empuje = hacia_pierna.normalized() * 0.035
@@ -1898,8 +2328,8 @@ def el_regreso(s, negra, cafe, bisagra):
     # 7C. La caricia: la mano baja a la cabeza de Negra y la recorre hasta el lomo, dos veces. Negra
     # levanta la cabeza hacia la mano y entrecierra los ojos.
     s.frame_set(CARICIA)
-    cabeza = cabeza_de(negra) + Vector((0, 0, 0.035))
-    lomo = (negra.matrix_world @ negra.pose.bones["Spine.001"].head) + Vector((0, 0, 0.04))
+    cabeza = cabeza_de(negra) + Vector((0, 0, 0.045))
+    lomo = (negra.matrix_world @ negra.pose.bones["spine_thoracic_1"].head) + Vector((0, 0, 0.045))
     antebrazo, palma = Vector((0.6, -0.15, -0.5)), Vector((0, 0, -1))
     adelante = Vector((antebrazo.x, antebrazo.y, 0)).normalized()
     for f, punto, alto, doblar in ((CARICIA, cabeza + Vector((-0.2, -0.05, 0.45)), 0, 10),
@@ -1913,10 +2343,10 @@ def el_regreso(s, negra, cafe, bisagra):
     s.frame_set(CARICIA + 9)
     con(negra, CARICIA + 9, lambda: (mirar(negra, cabeza + Vector((-0.2, 0, 0.25))), orejas(negra, 0.25)))
     clave(negra, 2160)
-    entrecerrar(negra, CARICIA + 10, 0)
-    entrecerrar(negra, CARICIA + 16, 0.6)
-    entrecerrar(negra, 2158, 0.6)
-    entrecerrar(negra, 2166, 0)
+    entrecerrar(negra, CARICIA + 10, 0.0)
+    entrecerrar(negra, CARICIA + 16, 0.80)
+    entrecerrar(negra, 2158, 0.80)
+    entrecerrar(negra, 2166, 0.0)
 
     # 7D. Va a cerrar la puerta y la mano se detiene sobre la quemadura.
     s.frame_set(2190)
@@ -1936,24 +2366,24 @@ def el_regreso(s, negra, cafe, bisagra):
         clave(arm, 2210.4)
         x, y = INOCENTES[arm.name]
         pose_en(arm, 2210.6, sentada, x, y, hacia(-1, 0), lado)
-        con(arm, 2210.6, lambda arm=arm: (orejas(arm, 0), mirar(arm, dueno_ojos)))
+        con(arm, 2210.6, lambda arm=arm: (orejas(arm, 0.0), mirar(arm, dueno_ojos)))
         clave(arm, 2250)
-        entrecerrar(arm, 2226, 0)
-        entrecerrar(arm, 2232, 0.9)
-        entrecerrar(arm, 2240, 0)
+        entrecerrar(arm, 2226, 0.0, parpadeo_real=True)
+        entrecerrar(arm, 2232, 1.0, parpadeo_real=True)
+        entrecerrar(arm, 2240, 0.0, parpadeo_real=True)
     s.frame_set(2222)
-    con(negra, 2222, lambda: girar_mundo(negra, "Head", Vector((0, -1, 0)), 14))
+    con(negra, 2222, lambda: girar_mundo(negra, "head", Vector((0, -1, 0)), 14))
     clave(negra, 2250)
 
     planos = [
         # nombre, inicio, desde, hacia, lente, foco, empuje, seguir
         # 7A, bajo: el pantalón termina en la cintura y no debe verse cuando el dueño está en el pasillo.
-        ("7A", 1951, (-0.3, 0.58, 0.22), (-2.5, 0.68, 0.15), 40, (negra, "Head"), (0.06, 0, 0), None),
-        ("7B", 2031, (-0.95, -0.30, 0.2), (-1.72, 0.62, 0.3), 24, (negra, "Head"), (-0.03, 0.03, 0), None),
-        ("7C", CARICIA, (-1.2, -0.3, 0.32), (-1.42, 0.4, 0.33), 32, (negra, "Head"), (0, 0, 0), None),
+        ("7A", 1951, (-0.3, 0.58, 0.22), (-2.5, 0.68, 0.15), 40, (negra, "head"), (0.06, 0, 0), None),
+        ("7B", 2031, (-0.95, -0.30, 0.2), (-1.72, 0.62, 0.3), 24, (negra, "head"), (-0.03, 0.03, 0), None),
+        ("7C", CARICIA, (-1.2, -0.3, 0.32), (-1.42, 0.4, 0.33), 32, (negra, "head"), (0, 0, 0), None),
         ("7D", 2171, tuple(marca + normal * 0.7 + Vector((0, 0, 0.04))), tuple(marca - Vector((0, 0, 0.03))), 40,
          tuple(marca), (0, 0, 0), None),
-        ("7E", 2211, tuple(dueno_ojos), (-1.6, 0.57, 0.2), 40, (negra, "Head"), (0.02, 0, -0.02), None),
+        ("7E", 2211, tuple(dueno_ojos), (-1.6, 0.57, 0.2), 40, (negra, "head"), (0.02, 0, -0.02), None),
         ("8", ESCENAS[8][0], (0, 0, CREDITOS_Z + 3), (0, 0, CREDITOS_Z), 50, None, (0, 0, 0), None),
     ]
     return planos
@@ -1965,13 +2395,12 @@ CREDITOS_Z = -20  # bajo el piso, lejos de todo
 CREDITOS = [
     # texto, tamaño, alto (y), tono, aparece
     ("Las gatas y el dragón", 0.11, 0.36, 1.0, 0),
-    ("Gata: «Rigged and animated Cat», de Jonas Dichelle · CC BY 3.0 · adaptado", 0.034, 0.14, 0.9, 12),
-    ("blendswap.com/blend/18519", 0.026, 0.095, 0.55, 12),
-    ("Dragón: «simple 3d dragon model», de MattBas · CC BY-SA 4.0 · adaptado", 0.034, 0.02, 0.9, 20),
-    ("opengameart.org/content/simple-3d-dragon-model", 0.026, -0.025, 0.55, 20),
-    ("Dueño: «Human Base Meshes», de Blender Studio · CC0", 0.034, -0.10, 0.9, 28),
-    ("Departamento: modelos, texturas y cielo de Poly Haven · CC0", 0.034, -0.175, 0.9, 36),
-    ("Hecho con código y Blender", 0.03, -0.33, 0.65, 44),
+    ("Gatas (Negra y Café): modelo genérico procedural en Blender", 0.034, 0.14, 0.9, 12),
+    ("Dragón Chino (Lóng): modelo procedural original en Blender", 0.034, 0.05, 0.9, 20),
+    ("Dueño: «Human Base Meshes», de Blender Studio · CC0", 0.034, -0.04, 0.9, 28),
+    ("Departamento: modelos, texturas y cielo de Poly Haven · CC0", 0.034, -0.13, 0.9, 36),
+    ("Música original por código · GeneralUser GS", 0.030, -0.21, 0.75, 42),
+    ("Hecho con código y Blender", 0.03, -0.33, 0.65, 48),
 ]
 
 
@@ -2019,33 +2448,34 @@ def creditos(s):
 # --- cámaras -------------------------------------------------------------------------------
 
 
-def camaras(s, cabezas, negra, cafe, drag, planos_regreso):
+def camaras(s, cabezas, negra, cafe, drag_data, planos_regreso):
     """Un plano por cámara; los marcadores del timeline hacen los cortes en un solo render.
     foco: un punto del mundo, o (objeto, hueso) para que el foco lo siga. seguir: (objeto, hueso) al
     que la cámara apunta todo el plano (paneo)."""
-    puerta = Vector((X0, sum(PUERTA[:2]) / 2, 0.55))
-    ojo = bpy.data.objects["Ojo dragón izq"]
-    cabeza_d = (drag, "Head")
+    drag = drag_data["armature"]
+    puerta_pt = Vector((X0, sum(PUERTA[:2]) / 2, 0.55))
+    ojo = drag_data["partes"]["ojo_l"]
+    cabeza_d = (drag, "head")
 
     # Planos que se arman alrededor de dónde está alguien en ese momento.
     s.frame_set(500)
     ojo_2b = ojo.matrix_world.translation.copy()
     s.frame_set(850)
     m = cafe.matrix_world
-    cara = m @ cafe.pose.bones["Head"].head
+    cara = cabeza_de(cafe)
     frente = (m.to_3x3() @ Vector((0, -1, 0))).normalized()
     izquierda = (m.to_3x3() @ Vector((1, 0, 0))).normalized()  # su ojo sano está a la izquierda (+x)
     cam_3c = cara + frente * 0.5 + izquierda * 0.2 + Vector((0, 0, 0.04))
     s.frame_set(1084)
-    punta = drag.matrix_world @ drag.pose.bones["Head"].tail + Vector((0, 0, 0.08))  # la nariz, sobre el hueso
+    punta = drag.matrix_world @ drag.pose.bones["head"].tail + Vector((0, 0, 0.04))
     hacia_gata = (cafe.matrix_world.translation - punta)
     hacia_gata.z = 0
     hacia_gata.normalize()
     costado = Vector((-hacia_gata.y, hacia_gata.x, 0))
-    cam_4c = punta + hacia_gata * 0.15 - costado * 0.65 + Vector((0, 0, 0.02))
+    cam_4c = punta + hacia_gata * 0.22 - costado * 0.90 + Vector((0, 0, 0.08))
     s.frame_set(1130)
     ojo_4d = ojo.matrix_world.translation.copy()
-    pb = drag.pose.bones["Head"]
+    pb = drag.pose.bones["head"]
     dir_cabeza = (drag.matrix_world.to_3x3() @ (pb.tail - pb.head)).normalized()
     cam_4d = ojo_4d + dir_cabeza * 0.75 + Vector((-dir_cabeza.y, dir_cabeza.x, 0)) * 0.45 + Vector((0, 0, 0.18))
 
@@ -2053,33 +2483,33 @@ def camaras(s, cabezas, negra, cafe, drag, planos_regreso):
         # nombre, inicio, desde, hacia, lente, foco, empuje, seguir
         ("1A", 1, (2.1, -1.75, 0.55), (-0.9, 1.0, 0.35), 22, None, (-0.2, 0.2, -0.05), None),
         ("1B", 121, tuple(cabezas + Vector((0.85, -1.05, 0.08))), cabezas, 85, cabezas, (0.04, 0.03, 0), None),
-        ("1C", 211, (-0.6, -0.15, 0.1), puerta, 24, puerta, (0, 0, 0), None),
+        ("1C", 211, (-0.6, -0.15, 0.1), puerta_pt, 24, puerta_pt, (0, 0, 0), None),
         ("1D", 331, (0.95, -0.45, 0.58), cabezas, 32, cabezas, (-0.08, 0.06, 0), None),
-        # 2. El hocico entra, el ojo busca, las gatas huyen y la cabeza olfatea el sofá.
+        # 2. El hocico entra, revisa el living sobre su nuca, las gatas huyen y olfatea el sofá.
         ("2A", 421, (-0.7, -0.45, 0.3), (-2.5, 0.7, 1.0), 26, cabeza_d, (0.06, -0.04, 0.02), None),
-        ("2B", 481, (-1.45, 1.22, 1.12), ojo_2b, 85, (ojo, ""), (0, 0, 0), (ojo, "")),
-        ("2C", 526, (2.15, -1.05, 0.28), (-0.5, 0.9, 0.3), 26, (negra, "Head"), (0, 0, 0), (negra, "Spine")),
-        ("2D", 591, (0.35, 0.55, 0.5), (-1.2, 1.15, 0.55), 35, cabeza_d, (-0.04, 0.02, 0), None),
+        ("2B", 481, (-2.22, 0.12, 2.05), (-1.10, 0.85, 0.62), 22, cabeza_d, (0.04, 0.02, -0.02), None),
+        ("2C", 526, (1.80, -1.35, 0.30), (-0.55, 1.05, 0.36), 24, (negra, "head"), (0, 0, 0), None),
+        ("2D", 591, (0.35, 0.55, 0.56), (-1.2, 1.15, 0.63), 35, cabeza_d, (-0.04, 0.02, 0), None),
         # 3. En el baño.
-        ("3A", 661, (2.95, -0.15, 0.32), (4.05, -1.4, 0.15), 24, (negra, "Head"), (0.05, -0.03, 0), None),
-        ("3B", 751, (3.12, -0.95, 0.22), (4.05, -1.37, 0.15), 40, (negra, "Head"), (0.02, 0, 0), None),
-        ("3C", 841, tuple(cam_3c), cara, 55, (cafe, "Head"), (0, 0, 0), (cafe, "Head")),
-        ("3D", 901, (3.3, -0.7, 0.4), (4.05, -1.4, 0.25), 32, (cafe, "Head"), (0, 0, 0), None),
+        ("3A", 661, (2.95, -0.15, 0.32), (4.05, -1.4, 0.15), 24, (negra, "head"), (0.05, -0.03, 0), None),
+        ("3B", 751, (3.08, -0.96, 0.27), (3.94, -1.24, 0.18), 34, (cafe, "head"), (0.02, 0, 0), None),
+        ("3C", 841, tuple(cam_3c), cara, 55, (cafe, "head"), (0, 0, 0), (cafe, "head")),
+        ("3D", 901, (3.3, -0.7, 0.4), (4.05, -1.4, 0.25), 32, (cafe, "head"), (0, 0, 0), None),
         # 4. La pelea.
-        ("4A", 961, (0.7, -0.62, 0.18), (2.5, -0.4, 0.2), 28, (negra, "Head"), (0, 0, 0), (negra, "Spine")),
-        ("4B", 1021, (-0.55, -0.95, 0.5), (-1.0, 0.7, 0.55), 28, (negra, "Head"), (0, 0, 0), None),
+        ("4A", 961, (0.7, -0.62, 0.18), (2.5, -0.4, 0.2), 28, (negra, "head"), (0, 0, 0), (negra, "spine_thoracic_1")),
+        ("4B", 1021, (-0.55, -0.95, 0.58), (-1.0, 0.7, 0.52), 28, (negra, "head"), (0, 0, 0), None),
         ("4C", 1066, tuple(cam_4c), punta, 35, punta, (0, 0, 0), None),
         ("4D", 1111, tuple(cam_4d), ojo_4d, 60, (ojo, ""), (0, 0, 0), (ojo, "")),
         ("4E", 1171, (0.45, -1.15, 0.7), (-1.2, 0.75, 0.6), 24, cabeza_d, (0, 0, 0), None),
-        ("4F", 1291, (1.35, -0.55, 0.25), (-1.3, 0.75, 0.5), 28, (negra, "Head"), (0, 0, 0), None),
-        ("4G", 1401, (0.35, -0.75, 0.35), (-2.2, 0.7, 0.75), 24, (negra, "Head"), (-0.1, 0.05, 0), None),
+        ("4F", 1291, (1.35, -0.55, 0.25), (-1.3, 0.75, 0.5), 28, (negra, "head"), (0, 0, 0), None),
+        ("4G", 1401, (0.35, -0.75, 0.35), (-2.2, 0.7, 0.75), 24, (negra, "head"), (-0.1, 0.05, 0), None),
         # 5. La puerta.
         ("5A", 1501, (-0.35, -0.35, 0.22), (-2.5, 0.65, 0.9), 24, cabeza_d, (0, 0, 0), None),
-        ("5B", 1561, (-1.98, 1.93, 0.62), (-2.25, 0.7, 0.2), 22, (negra, "Head"), (0, 0, 0), None),
-        ("5C", 1661, (-1.15, 0.3, 0.22), (-2.2, 0.85, 0.3), 32, (negra, "Head"), (0.02, 0.01, 0), None),
+        ("5B", 1561, (-1.92, 1.90, 0.56), (-2.22, 0.72, 0.28), 24, (negra, "head"), (0, 0, 0), None),
+        ("5C", 1661, (-1.15, 0.3, 0.22), (-2.2, 0.85, 0.3), 32, (negra, "head"), (0.02, 0.01, 0), None),
         # 6. La espera.
-        ("6A", 1741, (0.95, -1.25, 0.55), (-1.9, 0.75, 0.35), 24, (negra, "Head"), (0, 0, 0), None),
-        ("6B", 1861, (-1.05, 0.72, 0.3), (-2.45, 0.75, 0.4), 32, (negra, "Head"), (0, 0, 0), None),
+        ("6A", 1741, (0.95, -1.25, 0.55), (-1.9, 0.75, 0.35), 24, (negra, "head"), (0, 0, 0), None),
+        ("6B", 1861, (-1.05, 0.72, 0.3), (-2.45, 0.75, 0.4), 32, (negra, "head"), (0, 0, 0), None),
         *planos_regreso,  # 7 y 8
     ]
     finales = [p[1] for p in planos[1:]] + [s.frame_end + 1]
@@ -2102,7 +2532,7 @@ def camaras(s, cabezas, negra, cafe, drag, planos_regreso):
         cam.keyframe_insert("location", frame=inicio)  # empuje lento de cámara durante el plano
         cam.location += Vector(empuje)
         cam.keyframe_insert("location", frame=fin - 1)
-        # Opacidad de los bigotes (ver bigotes()): cuántos píxeles cubre su grosor a esta distancia.
+        # Opacidad de los bigotes (compatible con `modelos/gato/materiales.py`): fracción de píxel cubierta.
         if inicio <= ESCENAS[1][1]:
             distancia = (cabezas - Vector(desde)).length
         else:
@@ -2113,6 +2543,24 @@ def camaras(s, cabezas, negra, cafe, drag, planos_regreso):
         s.keyframe_insert('["bigotes"]', frame=inicio)
         s.keyframe_insert('["bigotes"]', frame=fin - 1)
         s.timeline_markers.new(nombre, frame=inicio).camera = cam
+    # Paneo suave de 2C: sigue la corrida de ambas gatas y se detiene encuadrando la puerta del baño
+    # (sin pasarse hacia la pared cuando Negra ya entró).
+    bpy.ops.object.empty_add(location=(-0.55, 1.05, 0.36))
+    blanco_2c = bpy.context.object
+    blanco_2c.name = "blanco 2C"
+    for f, p in (
+        (526, (-0.55, 1.05, 0.36)),
+        (544, (-0.15, 0.80, 0.32)),
+        (560, (0.85, 0.12, 0.26)),
+        (572, (1.85, -0.35, 0.25)),
+        (582, (2.48, -0.36, 0.26)),
+        (590, (2.48, -0.36, 0.26)),
+    ):
+        blanco_2c.location = p
+        blanco_2c.keyframe_insert("location", frame=f)
+    cam_2c = bpy.data.objects["Cámara 2C"]
+    trk_2c = cam_2c.constraints.new("DAMPED_TRACK")
+    trk_2c.target, trk_2c.track_axis = blanco_2c, "TRACK_NEGATIVE_Z"
     # El estornudo sacude la cámara.
     cam = bpy.data.objects["Cámara 4E"]
     s.frame_set(1233)
@@ -2124,27 +2572,340 @@ def camaras(s, cabezas, negra, cafe, drag, planos_regreso):
     s.camera = bpy.data.objects["Cámara 1A"]
 
 
-def configurar_render(s):
-    s.render.engine = "BLENDER_EEVEE"
+def _eevee_disponible():
+    """En entornos Linux ARM64 headless sin libEGL.so.1, EEVEE falla al crear contexto OpenGL."""
+    return ctypes.util.find_library("EGL") is not None
+
+
+def configurar_render(s, usar_cycles=False, muestras=None):
+    usar_cycles = usar_cycles or not _eevee_disponible()
     s.render.resolution_x, s.render.resolution_y = ANCHO, ALTO
     s.render.fps = FPS
     s.frame_start, s.frame_end = 1, FPS * SEGUNDOS
     s.render.use_motion_blur = True
     s.view_settings.exposure = 0.7
-    e = s.eevee
-    e.taa_render_samples = 32  # con 64 tarda 1,4 veces más y no se nota la diferencia
-    e.use_raytracing = True
-    e.use_fast_gi = True
-    e.use_shadows = True
-    e.use_volumetric_shadows = True
-    e.volumetric_tile_size, e.volumetric_samples = "8", 32  # el polvo es tenue: no necesita más
-    e.volumetric_end = 12
+    if usar_cycles:
+        s.render.engine = "CYCLES"
+        s.cycles.device = "CPU"
+        s.cycles.samples = muestras or 32
+        s.cycles.use_animated_seed = True
+        s.cycles.use_denoising = False
+        s.cycles.use_adaptive_sampling = True
+        s.cycles.adaptive_threshold = 0.03
+        s.cycles.sample_clamp_direct = 10.0
+        s.cycles.sample_clamp_indirect = 3.0
+        s.cycles.max_bounces = 4
+        s.cycles.diffuse_bounces = 2
+        s.cycles.glossy_bounces = 2
+        s.cycles.transmission_bounces = 2
+        s.cycles.transparent_max_bounces = 4
+        s.cycles.volume_bounces = 0
+        s.cycles.volume_step_rate = 2.0
+    else:
+        s.render.engine = "BLENDER_EEVEE"
+        e = s.eevee
+        e.taa_render_samples = muestras or 32  # con 64 tarda 1,4 veces más y no se nota la diferencia
+        e.use_raytracing = True
+        e.use_fast_gi = True
+        e.use_shadows = True
+        e.use_volumetric_shadows = True
+        e.volumetric_tile_size, e.volumetric_samples = "8", 32  # el polvo es tenue: no necesita más
+        e.volumetric_end = 12
     s.render.image_settings.media_type = "VIDEO"  # en Blender 5.x va antes de file_format
     s.render.image_settings.file_format = "FFMPEG"
     s.render.ffmpeg.format = "MPEG4"
     s.render.ffmpeg.codec = "H264"
     s.render.ffmpeg.constant_rate_factor = "HIGH"
     s.render.filepath = os.path.join(AQUI, "render", "video.mp4")
+
+
+def _grupo_matcap_playblast():
+    """NodeGroup ligero estilo BLENDER_WORKBENCH (Studio + rim) sobre Emission puro (0 rebotes)."""
+    nombre = "Playblast_Matcap"
+    if nombre in bpy.data.node_groups:
+        return bpy.data.node_groups[nombre]
+    ng = bpy.data.node_groups.new(nombre, "ShaderNodeTree")
+    ng.interface.new_socket("Color", in_out="INPUT", socket_type="NodeSocketColor")
+    ng.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+    n_in = ng.nodes.new("NodeGroupInput")
+    n_out = ng.nodes.new("NodeGroupOutput")
+    geo = ng.nodes.new("ShaderNodeNewGeometry")
+
+    # Luz clave + luz de relleno direccional por producto punto (sin sombras ni rayos secundarios)
+    dot_key = ng.nodes.new("ShaderNodeVectorMath")
+    dot_key.operation = "DOT_PRODUCT"
+    dot_key.inputs[1].default_value = (0.43, -0.52, 0.74)
+    ng.links.new(geo.outputs["Normal"], dot_key.inputs[0])
+
+    clamp_key = ng.nodes.new("ShaderNodeMath")
+    clamp_key.operation = "MAXIMUM"
+    clamp_key.inputs[1].default_value = 0.0
+    ng.links.new(dot_key.outputs["Value"], clamp_key.inputs[0])
+
+    mul_key = ng.nodes.new("ShaderNodeMath")
+    mul_key.operation = "MULTIPLY"
+    mul_key.inputs[1].default_value = 0.65
+    ng.links.new(clamp_key.outputs["Value"], mul_key.inputs[0])
+
+    dot_fill = ng.nodes.new("ShaderNodeVectorMath")
+    dot_fill.operation = "DOT_PRODUCT"
+    dot_fill.inputs[1].default_value = (-0.65, 0.40, 0.64)
+    ng.links.new(geo.outputs["Normal"], dot_fill.inputs[0])
+
+    clamp_fill = ng.nodes.new("ShaderNodeMath")
+    clamp_fill.operation = "MAXIMUM"
+    clamp_fill.inputs[1].default_value = 0.0
+    ng.links.new(dot_fill.outputs["Value"], clamp_fill.inputs[0])
+
+    mul_fill = ng.nodes.new("ShaderNodeMath")
+    mul_fill.operation = "MULTIPLY"
+    mul_fill.inputs[1].default_value = 0.28
+    ng.links.new(clamp_fill.outputs["Value"], mul_fill.inputs[0])
+
+    # Borde suave tipo Fresnel para leer siluetas oscuras (Negra, sofá)
+    dot_view = ng.nodes.new("ShaderNodeVectorMath")
+    dot_view.operation = "DOT_PRODUCT"
+    ng.links.new(geo.outputs["Normal"], dot_view.inputs[0])
+    ng.links.new(geo.outputs["Incoming"], dot_view.inputs[1])
+
+    abs_v = ng.nodes.new("ShaderNodeMath")
+    abs_v.operation = "ABSOLUTE"
+    ng.links.new(dot_view.outputs["Value"], abs_v.inputs[0])
+
+    inv_v = ng.nodes.new("ShaderNodeMath")
+    inv_v.operation = "SUBTRACT"
+    inv_v.inputs[0].default_value = 1.0
+    ng.links.new(abs_v.outputs["Value"], inv_v.inputs[1])
+
+    rim_pow = ng.nodes.new("ShaderNodeMath")
+    rim_pow.operation = "POWER"
+    rim_pow.inputs[1].default_value = 2.2
+    ng.links.new(inv_v.outputs["Value"], rim_pow.inputs[0])
+
+    mul_rim = ng.nodes.new("ShaderNodeMath")
+    mul_rim.operation = "MULTIPLY"
+    mul_rim.inputs[1].default_value = 0.22
+    ng.links.new(rim_pow.outputs["Value"], mul_rim.inputs[0])
+
+    # Suma total: ambiente (0.28) + clave + relleno + rim
+    add1 = ng.nodes.new("ShaderNodeMath")
+    add1.operation = "ADD"
+    add1.inputs[1].default_value = 0.28
+    ng.links.new(mul_key.outputs["Value"], add1.inputs[0])
+
+    add2 = ng.nodes.new("ShaderNodeMath")
+    add2.operation = "ADD"
+    ng.links.new(add1.outputs["Value"], add2.inputs[0])
+    ng.links.new(mul_fill.outputs["Value"], add2.inputs[1])
+
+    add3 = ng.nodes.new("ShaderNodeMath")
+    add3.operation = "ADD"
+    ng.links.new(add2.outputs["Value"], add3.inputs[0])
+    ng.links.new(mul_rim.outputs["Value"], add3.inputs[1])
+
+    mix_col = ng.nodes.new("ShaderNodeMix")
+    mix_col.data_type = "RGBA"
+    mix_col.blend_type = "MULTIPLY"
+    mix_col.inputs["Factor"].default_value = 1.0
+    ng.links.new(n_in.outputs["Color"], mix_col.inputs["A"])
+    ng.links.new(add3.outputs["Value"], mix_col.inputs["B"])
+
+    emis = ng.nodes.new("ShaderNodeEmission")
+    emis.inputs["Strength"].default_value = 1.0
+    ng.links.new(mix_col.outputs["Result"], emis.inputs["Color"])
+    ng.links.new(emis.outputs["Emission"], n_out.inputs["Shader"])
+    return ng
+
+
+def _color_playblast_objeto(obj):
+    """Devuelve un color sólido legible para distinguir personajes y entorno en playblast."""
+    n = obj.name.lower()
+    if n.startswith("negra_"):
+        if "ojo" in n:
+            return (0.95, 0.78, 0.14)
+        if "garra" in n or "diente" in n:
+            return (0.90, 0.90, 0.88)
+        if "lengua" in n:
+            return (0.80, 0.35, 0.40)
+        return (0.22, 0.24, 0.30)
+    if n.startswith("café_") or n.startswith("cafe_"):
+        if "ojo" in n:
+            return (0.30, 0.82, 0.32)
+        if "garra" in n or "diente" in n:
+            return (0.90, 0.90, 0.88)
+        if "lengua" in n:
+            return (0.80, 0.35, 0.40)
+        return (0.72, 0.42, 0.22)
+    if n.startswith("dragon_") or "dragón" in n:
+        if "ojo" in n:
+            return (1.0, 0.80, 0.10)
+        if "cuerno" in n or "cresta" in n or "placa" in n or "bigote" in n:
+            return (0.86, 0.68, 0.26)
+        if "diente" in n or "garra" in n:
+            return (0.92, 0.90, 0.84)
+        if "lengua" in n:
+            return (0.78, 0.22, 0.28)
+        return (0.62, 0.16, 0.18)
+    if "puerta" in n:
+        return (0.66, 0.48, 0.30)
+    if "sofa" in n or "sofá" in n or "couch" in n or "chester" in n:
+        return (0.36, 0.38, 0.44)
+    if "cojin" in n or "cojín" in n or "pillow" in n or "cushion" in n:
+        return (0.76, 0.38, 0.22)
+    if "alfombra" in n:
+        return (0.62, 0.62, 0.60)
+    if "piso" in n:
+        return (0.52, 0.38, 0.26)
+    if "muro" in n or "techo" in n:
+        return (0.68, 0.64, 0.56)
+    if "inodoro" in n or "taza" in n or "tanque" in n or "bano" in n or "baño" in n:
+        return (0.85, 0.86, 0.88)
+    # Respaldo: leer Base Color del material original si existe
+    if obj.data and getattr(obj.data, "materials", None):
+        for m in obj.data.materials:
+            if m and m.use_nodes:
+                bsdf = m.node_tree.nodes.get("Principled BSDF")
+                if bsdf:
+                    c = bsdf.inputs["Base Color"].default_value
+                    return (c[0], c[1], c[2])
+    return (0.55, 0.55, 0.58)
+
+
+def activar_playblast(s, ancho=640, alto=360, muestras=2):
+    """Modo de previsualización ultrarrápida para revisar animación e interacciones.
+
+    Usa `BLENDER_WORKBENCH` cuando hay EGL/OpenGL disponible, o un equivalente headless
+    en Cycles CPU (Matcap Emission puro, 0 rebotes, sin luces, sombras, pelo ni volúmenes)
+    con estampa de número de cuadro y cámara.
+    """
+    s.render.resolution_x, s.render.resolution_y = ancho, alto
+    s.render.resolution_percentage = 100
+    s.render.use_motion_blur = False
+    s.render.use_compositing = False
+    s.compositing_node_group = None
+    s.render.use_simplify = True
+    s.render.simplify_subdivision_render = 1
+
+    # Estampa discreta en pantalla con cuadro y cámara para facilitar notas de animación
+    s.render.use_stamp = True
+    s.render.use_stamp_frame = True
+    s.render.use_stamp_camera = True
+    s.render.use_stamp_date = False
+    s.render.use_stamp_time = False
+    s.render.use_stamp_render_time = False
+    s.render.use_stamp_filename = False
+    s.render.use_stamp_scene = False
+    s.render.use_stamp_marker = False
+    s.render.use_stamp_memory = False
+    s.render.stamp_font_size = 16
+    s.render.stamp_background = (0.0, 0.0, 0.0, 0.55)
+    s.render.stamp_foreground = (1.0, 1.0, 1.0, 1.0)
+
+    # Ocultar pelo (CURVES), luces, volúmenes y mallas transparentes que tapan la vista
+    ocultar_claves = ("polvo", "vidrio", "nict", "estornudo", "humo", "fuego", "brasa", "vapor", "chisp", "sombra")
+    ocultos_pb = set()
+    for obj in bpy.data.objects:
+        if obj.type == "CAMERA":
+            obj.data.dof.use_dof = False
+            continue
+        n = obj.name.lower()
+        ocultar_obj = obj.type in ("CURVES", "LIGHT", "LIGHT_PROBE") or any(k in n for k in ocultar_claves)
+        if not ocultar_obj and obj.type == "MESH" and obj.data and obj.data.materials:
+            solo_volumen = True
+            for m in obj.data.materials:
+                if not m or not m.use_nodes:
+                    solo_volumen = False
+                    break
+                out = next((nd for nd in m.node_tree.nodes if nd.type == "OUTPUT_MATERIAL"), None)
+                if not out or out.inputs["Surface"].is_linked:
+                    solo_volumen = False
+                    break
+            ocultar_obj = solo_volumen
+        if ocultar_obj:
+            obj.animation_data_clear()  # evita que frame_set() reanime hide_render=False
+            obj.hide_render = True
+            obj.hide_viewport = True
+            ocultos_pb.add(obj)
+
+    if _eevee_disponible():
+        s.render.engine = "BLENDER_WORKBENCH"
+        s.display.shading.light = "STUDIO"
+        s.display.shading.color_type = "OBJECT"
+        s.display.shading.show_shadows = False
+        s.display.shading.show_cavity = True
+        for obj in bpy.data.objects:
+            if obj.type == "MESH":
+                r, g, b = _color_playblast_objeto(obj)
+                obj.color = (r, g, b, 1.0)
+        return
+
+    # Equivalente headless sin EGL: Cycles CPU con Matcap Emission (0 rebotes, sin ruido)
+    s.render.engine = "CYCLES"
+    s.cycles.device = "CPU"
+    s.cycles.samples = muestras
+    s.cycles.use_adaptive_sampling = False
+    s.cycles.use_denoising = False
+    s.cycles.max_bounces = 0
+    s.cycles.diffuse_bounces = 0
+    s.cycles.glossy_bounces = 0
+    s.cycles.transmission_bounces = 0
+    s.cycles.transparent_max_bounces = 0
+    s.cycles.volume_bounces = 0
+    s.cycles.use_light_tree = False
+    s.view_settings.exposure = 0.0
+
+    # Fondo plano neutro (sin HDRI ni volumen de mundo)
+    if s.world and s.world.use_nodes:
+        nt = s.world.node_tree
+        nt.nodes.clear()
+        bg = nt.nodes.new("ShaderNodeBackground")
+        bg.inputs["Color"].default_value = (0.16, 0.18, 0.22, 1.0)
+        bg.inputs["Strength"].default_value = 1.0
+        out = nt.nodes.new("ShaderNodeOutputWorld")
+        nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+    grupo = _grupo_matcap_playblast()
+    cache = {}
+
+    def mat_solido(rgb):
+        key = tuple(round(v, 3) for v in rgb)
+        if key not in cache:
+            m = bpy.data.materials.new(f"PB_{key}")
+            nt = m.node_tree
+            nt.nodes.clear()
+            g = nt.nodes.new("ShaderNodeGroup")
+            g.node_tree = grupo
+            g.inputs["Color"].default_value = (*key, 1.0)
+            out = nt.nodes.new("ShaderNodeOutputMaterial")
+            nt.links.new(g.outputs["Shader"], out.inputs["Surface"])
+            cache[key] = m
+        return cache[key]
+
+    for obj in bpy.data.objects:
+        # No filtrar por obj.hide_render: creditos() deja hide_render=True en todos los meshes al final de escena()
+        if obj.type != "MESH" or obj in ocultos_pb or not obj.data:
+            continue
+        if obj.name.startswith("hueco en ") or obj.name == "fondo créditos":
+            continue
+        # En ojos: conservar la conexión procedural de iris/pupila si existe, sobre Matcap Emission
+        if "ojo" in obj.name.lower() and obj.data.materials:
+            m_ojo = obj.data.materials[0]
+            if m_ojo and m_ojo.use_nodes:
+                nt = m_ojo.node_tree
+                bsdf = nt.nodes.get("Principled BSDF")
+                out = next((nd for nd in nt.nodes if nd.type == "OUTPUT_MATERIAL"), None)
+                if bsdf and out and bsdf.inputs["Base Color"].is_linked:
+                    src = bsdf.inputs["Base Color"].links[0].from_socket
+                    g = nt.nodes.new("ShaderNodeGroup")
+                    g.node_tree = grupo
+                    nt.links.new(src, g.inputs["Color"])
+                    for lk in list(out.inputs["Surface"].links):
+                        nt.links.remove(lk)
+                    nt.links.new(g.outputs["Shader"], out.inputs["Surface"])
+                    continue
+        m_pb = mat_solido(_color_playblast_objeto(obj))
+        obj.data.materials.clear()
+        obj.data.materials.append(m_pb)
 
 
 def renderizar_cuadros(s, cuadros):
@@ -2156,28 +2917,80 @@ def renderizar_cuadros(s, cuadros):
         bpy.ops.render.render(write_still=True)
 
 
+def renderizar_escena_por_cuadros(s, n, salida_mp4, sufijo_frames=""):
+    """Renderiza una escena cuadro a cuadro en PNG (reanudable) y compila el MP4 con ffmpeg."""
+    import subprocess
+    f0, f1 = ESCENAS[n]
+    carpeta = os.path.join(AQUI, "render", f"escena-{n}{sufijo_frames}-frames")
+    os.makedirs(carpeta, exist_ok=True)
+    s.render.image_settings.media_type = "IMAGE"
+    s.render.image_settings.file_format = "PNG"
+    for f in range(f0, f1 + 1):
+        ruta = os.path.join(carpeta, f"cuadro-{f:04d}.png")
+        if os.path.exists(ruta) and os.path.getsize(ruta) > 0:
+            continue
+        s.frame_set(f)
+        s.render.filepath = ruta
+        bpy.ops.render.render(write_still=True)
+    subprocess.run([
+        "ffmpeg", "-y", "-framerate", str(FPS),
+        "-start_number", str(f0),
+        "-i", os.path.join(carpeta, "cuadro-%04d.png"),
+        "-frames:v", str(f1 - f0 + 1),
+        "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
+        salida_mp4,
+    ], check=True)
+
+
 if __name__ == "__main__":  # se puede importar desde scripts de prueba sin renderizar
     args = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    rapido = "--rapido" in args
+    playblast = "--playblast" in args
+    hd720 = "--720p" in args
+    por_cuadros = "--por-cuadros" in args
+    usar_cycles = "--cycles" in args
+    muestras = int(args[args.index("--muestras") + 1]) if "--muestras" in args else None
+    preset_dragon = args[args.index("--preset-dragon") + 1] if "--preset-dragon" in args else DRAGON_PRESET
+
     # --factory-startup trae la escena de ejemplo (cubo, cámara, luz): se parte de cero.
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj)
     s = bpy.context.scene
-    configurar_render(s)
-    escena(s)
-    if "--rapido" in args:  # para revisar cuadros: la mitad de resolución, pocas muestras y poco pelo
+    configurar_render(s, usar_cycles=usar_cycles, muestras=muestras or (24 if hd720 else None))
+    if hd720:
+        s.render.resolution_x, s.render.resolution_y = 1280, 720
+        s.render.resolution_percentage = 100
+    escena(
+        s,
+        cantidad_pelo=64 if playblast else (24000 if rapido else (36000 if hd720 else 48000)),
+        cantidad_melena=64 if playblast else (6000 if rapido else (8000 if hd720 else 11000)),
+        preset_dragon=preset_dragon,
+    )
+    if playblast:
+        activar_playblast(s, ancho=640, alto=360, muestras=muestras or 2)
+    elif rapido:  # para revisar cuadros: la mitad de resolución y menos muestras
         s.render.resolution_percentage = 50
-        s.eevee.taa_render_samples = 8
         s.render.use_motion_blur = False
-        for st in bpy.data.particles:
-            if st.rendered_child_count > 1:
-                st.rendered_child_count = 60
+        if s.render.engine == "BLENDER_EEVEE":
+            s.eevee.taa_render_samples = muestras or 8
+        else:
+            s.cycles.samples = muestras or 16
     if "--cuadro" in args:
         renderizar_cuadros(s, [int(n) for n in args[args.index("--cuadro") + 1].split(",")])
     elif "--escena" in args:  # una escena por archivo: el corto entero son horas de render
         n = int(args[args.index("--escena") + 1])
         s.frame_start, s.frame_end = ESCENAS[n]
-        s.render.use_motion_blur = n not in (3, 6, 8)  # escenas quietas: el desenfoque cuesta ~5 s por cuadro
-        s.render.filepath = os.path.join(AQUI, "render", f"escena-{n}.mp4")
-        bpy.ops.render.render(animation=True)
+        s.render.use_motion_blur = (
+            (not playblast)
+            and (n not in (3, 6, 8))
+            and not (hd720 and s.render.engine == "CYCLES")
+        )
+        suf = "-playblast" if playblast else ("-720p" if hd720 else "")
+        salida = os.path.join(AQUI, "render", f"escena-{n}{suf}.mp4")
+        if por_cuadros:
+            renderizar_escena_por_cuadros(s, n, salida, sufijo_frames=suf)
+        else:
+            s.render.filepath = salida
+            bpy.ops.render.render(animation=True)
     else:
         bpy.ops.render.render(animation=True)

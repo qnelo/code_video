@@ -10,10 +10,11 @@ y genera:
 3. Hoja de expresiones faciales y articulación de cabeza/orejas (`render/expresiones_hoja.png`):
    pupila rendija vertical, pupila dilatada, parpadeo real cerrado, entrecerrar afectuoso,
    orejas radar asimétricas y bufido completo (orejas airplane + boca abierta + colmillos).
-4. Opcional (`--video`): clip MP4 demostrativo (turntable + salto + caminata).
+4. Opcional (`--video`): clip MP4 a 30 fps (salto, caminata y galope avanzando, expresiones).
 
 Uso:
-    blender -b --factory-startup --python-exit-code 1 --python modelos/gato/probar_gato.py -- [--video]
+    blender -b --factory-startup --python-exit-code 1 --python modelos/gato/probar_gato.py -- \
+        [--video] [--solo frentes,poses,movimiento,expresiones,mantos]
 """
 import math
 import os
@@ -100,6 +101,7 @@ def render_hoja_mantos(s, arm, cam):
         "ojo_r":  bpy.data.objects["Ojo.R"],
         "lengua": bpy.data.objects["Lengua"],
         "dientes": bpy.data.objects["Dientes"],
+        "dientes_inf": bpy.data.objects["Dientes_Inf"],
         "garras": {k: bpy.data.objects[k] for k in ("Garras_Del.L", "Garras_Del.R", "Garras_Tras.L", "Garras_Tras.R")},
     }
     pelaje = bpy.data.objects["Gato_Pelaje"]
@@ -161,21 +163,27 @@ def render_hoja_frentes(s, arm, cam):
 
 
 def render_hoja_poses(s, arm, cam):
-    """6 poses biomecánicas clave del gato."""
+    """9 poses clave del gato (la última es el sentado de perfil)."""
     arm.animation_data_clear()
     shots = [
-        ("01_esfinge",       lambda: P.pose_esfinge(arm, lado=1, dormido=True),
-         (0.0, -0.02, 0.12), (0.78, -0.62, 0.30), 0.92),
+        ("01_esfinge",       lambda: P.pose_esfinge(arm, lado=1, dormido=False),
+         (0.0, -0.04, 0.08), (0.80, -0.55, 0.28), 0.95),
         ("02_sentado",       lambda: P.pose_sentado(arm, lado=1),
-         (0.0,  0.00, 0.19), (0.75, -0.65, 0.22), 0.96),
+         (0.0,  0.00, 0.19), (1.00, -0.15, 0.12), 1.00),
         ("03_acecho",        lambda: P.pose_acecho(arm),
-         (0.0,  0.00, 0.14), (0.86, -0.50, 0.20), 1.05),
+         (0.0, -0.04, 0.12), (0.86, -0.50, 0.20), 1.10),
         ("04_arco_erizado",  lambda: P.pose_arco_erizado(arm),
          (0.0,  0.02, 0.22), (0.90, -0.42, 0.14), 1.08),
         ("05_estiramiento",  lambda: P.pose_estiramiento(arm),
          (0.0, -0.02, 0.18), (0.92, -0.38, 0.18), 1.12),
         ("06_rampante",      lambda: P.pose_rampante(arm),
-         (0.0, -0.02, 0.25), (0.78, -0.62, 0.18), 1.12),
+         (0.0,  0.02, 0.28), (0.78, -0.62, 0.18), 1.25),
+        ("07_enroscado",     lambda: P.pose_enroscado(arm, lado=1),
+         (0.0,  0.00, 0.08), (0.55, -0.55, 0.62), 0.95),
+        ("08_echado_lado",   lambda: P.pose_echado_lado(arm, lado=1),
+         (-0.02, 0.02, 0.06), (0.30, -0.45, 0.85), 1.05),
+        ("09_sentado_frente", lambda: P.pose_sentado(arm, lado=1),
+         (0.0, -0.06, 0.18), (0.25, -0.97, 0.12), 0.95),
     ]
     rutas = []
     for idx, (nombre, fn, centro, dir_, dist) in enumerate(shots, start=1):
@@ -195,13 +203,13 @@ def render_hoja_movimiento(s, arm, cam):
         arm.animation_data_create()
     rutas = []
 
-    # Salto: carga (f=9), despegue (f=14), cúspide aérea (f=20), aterrizaje amortiguado (f=29)
+    # Salto (48 cuadros): agachado (14), empuje (19), vuelo en la cima (29) y aterrizaje (40)
     arm.animation_data.action = bpy.data.actions["Saltar"]
     salto_shots = [
-        ("01_salto_carga",      9,  (0.0,  0.00, 0.16), (0.95, -0.30, 0.16), 1.15),
-        ("02_salto_despegue",  14,  (0.0, -0.08, 0.26), (0.95, -0.30, 0.14), 1.25),
-        ("03_salto_vuelo",     20,  (0.0, -0.26, 0.48), (0.95, -0.30, 0.10), 1.35),
-        ("04_salto_aterrizaje", 29, (0.0, -0.50, 0.18), (0.95, -0.30, 0.18), 1.15),
+        ("01_salto_agachado",   14, (0.0,  0.00, 0.16), (0.95, -0.30, 0.16), 1.15),
+        ("02_salto_empuje",     19, (0.0, -0.08, 0.24), (0.95, -0.30, 0.14), 1.20),
+        ("03_salto_vuelo",      29, (0.0, -0.35, 0.40), (0.95, -0.30, 0.10), 1.35),
+        ("04_salto_aterrizaje", 40, (0.0, -0.62, 0.16), (0.95, -0.30, 0.18), 1.15),
     ]
     for nombre, f, centro, dir_, dist in salto_shots:
         s.frame_set(f)
@@ -211,11 +219,11 @@ def render_hoja_movimiento(s, arm, cam):
         bpy.ops.render.render(write_still=True)
         rutas.append(ruta)
 
-    # Galope: fase recogida (f=9) vs fase extendida en suspensión (f=1)
+    # Galope (10 cuadros): vuelo extendido (5) y patas recogidas bajo el vientre (1)
     arm.animation_data.action = bpy.data.actions["Correr"]
-    for nombre, f in (("05_galope_recogido", 9), ("06_galope_extendido", 1)):
+    for nombre, f in (("05_galope_recogido", 1), ("06_galope_extendido", 5)):
         s.frame_set(f)
-        encuadrar(cam, (0.0, 0.02, 0.20), (0.96, -0.26, 0.14), 1.15)
+        encuadrar(cam, (0.0, 0.0, 0.20), (0.96, -0.26, 0.14), 1.20)
         ruta = os.path.join(SALIDA, f"mov_{nombre}.png")
         s.render.filepath = ruta
         bpy.ops.render.render(write_still=True)
@@ -259,59 +267,99 @@ def render_hoja_expresiones(s, arm, cam):
 
 
 def render_video_demo(s, arm, cam):
-    """Renderiza un clip MP4 corto (4.5 s a 24 fps = 108 frames):
-    - 1..36: Salto biomecánico completo (4 fases)
-    - 37..72: Ciclo de caminata en ángulo 3/4
-    - 73..108: Giro turntable de expresiones faciales y arco erizado
-    """
+    """Clip MP4 a 30 fps: salto completo, caminata y galope avanzando a su velocidad real (el pie
+    apoyado no debe patinar) y expresiones de cabeza y orejas."""
     frames_dir = os.path.join(SALIDA, "demo_frames")
     os.makedirs(frames_dir, exist_ok=True)
+    for viejo in os.listdir(frames_dir):
+        os.remove(os.path.join(frames_dir, viejo))
     s.cycles.samples = 12
     s.render.resolution_x, s.render.resolution_y = 640, 360
-
     if not arm.animation_data:
         arm.animation_data_create()
+    n = 0
 
-    idx_out = 0
-    # 1. Salto biomecánico (36 frames)
+    def cuadro(centro, direccion, dist):
+        nonlocal n
+        encuadrar(cam, centro, direccion, dist)
+        n += 1
+        s.render.filepath = os.path.join(frames_dir, f"frame_{n:04d}.png")
+        bpy.ops.render.render(write_still=True)
+
+    # 1. Salto completo
     arm.animation_data.action = bpy.data.actions["Saltar"]
-    for f in range(1, 37):
+    for f in range(1, 49):
         s.frame_set(f)
         cog_w = arm.matrix_world @ arm.pose.bones["cog"].head
-        encuadrar(cam, (0.0, cog_w.y, max(0.20, cog_w.z)), (0.92, -0.38, 0.16), 1.25)
-        idx_out += 1
-        s.render.filepath = os.path.join(frames_dir, f"frame_{idx_out:04d}.png")
-        bpy.ops.render.render(write_still=True)
+        cuadro((0.0, cog_w.y, max(0.20, cog_w.z)), (0.92, -0.38, 0.16), 1.30)
 
-    # 2. Caminata felina (28 frames)
-    arm.animation_data.action = bpy.data.actions["Caminar"]
-    for f in range(1, 29):
-        s.frame_set(f)
-        ang = math.radians(32 + f * 1.2)
-        encuadrar(cam, (0.0, 0.02, 0.19), (math.sin(ang), -math.cos(ang), 0.22), 1.05)
-        idx_out += 1
-        s.render.filepath = os.path.join(frames_dir, f"frame_{idx_out:04d}.png")
-        bpy.ops.render.render(write_still=True)
+    # 2. Caminata y 3. galope: dos ciclos cada uno, el armature avanza a la velocidad de la acción
+    for nombre, dist in (("Caminar", 1.10), ("Correr", 1.40)):
+        act = bpy.data.actions[nombre]
+        arm.animation_data.action = act
+        ciclo, v = int(act["ciclo_cuadros"]), float(act["velocidad_mps"])
+        for i in range(2 * ciclo):
+            s.frame_set(1 + i % ciclo)
+            arm.location.y = -v * i / 30.0
+            bpy.context.view_layer.update()
+            cuadro((0.0, arm.location.y, 0.19), (0.95, -0.22, 0.18), dist)
+        arm.location.y = 0.0
 
-    # 3. Expresiones cabeza/orejas (32 frames muestreados de Expresiones_Cabeza)
+    # 4. Expresiones de cabeza y orejas
     arm.animation_data.action = bpy.data.actions["Expresiones_Cabeza"]
     for f in range(1, 49, 2):
         s.frame_set(f)
         cab = arm.matrix_world @ arm.pose.bones["head"].head + Vector((0.0, -0.045, 0.004))
-        encuadrar(cam, cab, (0.20, -0.98, 0.08), 0.36)
-        idx_out += 1
-        s.render.filepath = os.path.join(frames_dir, f"frame_{idx_out:04d}.png")
-        bpy.ops.render.render(write_still=True)
+        cuadro(cab, (0.20, -0.98, 0.08), 0.36)
 
     mp4 = os.path.join(SALIDA, "demo_gato.mp4")
     subprocess.run([
         "ffmpeg", "-loglevel", "error", "-y",
-        "-framerate", "24",
+        "-framerate", "30",  # las acciones están hechas a 30 fps
         "-i", os.path.join(frames_dir, "frame_%04d.png"),
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
         mp4,
     ], check=True)
-    print(f"Video demo guardado en {mp4} ({idx_out} cuadros)")
+    print(f"Video demo guardado en {mp4} ({n} cuadros)")
+
+
+def revisar_estiramiento(arm, limite: float = 0.10) -> float:
+    """Mide cuánto se estira la arista más estirada del cuerpo, respecto del reposo, en cada pose y
+    en los cuadros de las acciones. Un peso mal asignado (vientre que sigue a una pata, talón pesado
+    a la columna) estira aristas 10-25 cm; las axilas e ingles normales, menos de ~9 cm."""
+    cuerpo = bpy.data.objects["Gato_Cuerpo"]
+    subd = cuerpo.modifiers["Subdivision"]
+    subd.show_viewport = False  # índices de la malla base
+    base = cuerpo.data
+    aristas = [(e.vertices[0], e.vertices[1], (base.vertices[e.vertices[0]].co - base.vertices[e.vertices[1]].co).length)
+               for e in base.edges]
+
+    def peor(nombre):
+        deps = bpy.context.evaluated_depsgraph_get()
+        ev = cuerpo.evaluated_get(deps)
+        me = ev.to_mesh()
+        d = max((me.vertices[a].co - me.vertices[b].co).length - l0 for a, b, l0 in aristas)
+        ev.to_mesh_clear()
+        print(f"Estiramiento máx. {nombre:24s} {d * 100:5.1f} cm")
+        return d
+
+    maximo = 0.0
+    arm.animation_data_clear()
+    for nombre in ("pose_sentado", "pose_esfinge", "pose_enroscado", "pose_echado_lado", "pose_acecho",
+                   "pose_arco_erizado", "pose_estiramiento", "pose_rampante"):
+        getattr(P, nombre)(arm)
+        maximo = max(maximo, peor(nombre))
+    arm.animation_data_create()
+    for accion, cuadros in (("Caminar", range(1, 25, 4)), ("Correr", range(1, 11, 2)), ("Saltar", range(4, 49, 6))):
+        arm.animation_data.action = bpy.data.actions[accion]
+        for f in cuadros:
+            bpy.context.scene.frame_set(f)
+            maximo = max(maximo, peor(f"{accion}@{f}"))
+    arm.animation_data_clear()
+    P.pose_reposo(arm)
+    subd.show_viewport = True
+    assert maximo < limite, f"Hay aristas estiradas {maximo * 100:.1f} cm: revisar pesos ({limite * 100:.0f} cm máx.)"
+    return maximo
 
 
 def armar_hoja(salida_png, entradas):
@@ -322,6 +370,10 @@ def armar_hoja(salida_png, entradas):
 def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     hacer_video = "--video" in args
+    solo = args[args.index("--solo") + 1].split(",") if "--solo" in args else None
+
+    def toca(hoja):
+        return solo is None or hoja in solo
 
     bpy.ops.wm.open_mainfile(filepath=BLEND)
     s = bpy.context.scene
@@ -334,25 +386,32 @@ def main():
             for m in o.modifiers:
                 m.show_viewport = False
 
-    r_frentes = render_hoja_frentes(s, arm, cam)
-    armar_hoja(os.path.join(SALIDA, "frentes_hoja.png"), r_frentes)
-    print("Hoja de frentes lista.")
+    revisar_estiramiento(arm)
 
-    r_poses = render_hoja_poses(s, arm, cam)
-    armar_hoja(os.path.join(SALIDA, "poses_hoja.png"), r_poses)
-    print("Hoja de poses lista.")
+    if toca("frentes"):
+        r_frentes = render_hoja_frentes(s, arm, cam)
+        armar_hoja(os.path.join(SALIDA, "frentes_hoja.png"), r_frentes)
+        print("Hoja de frentes lista.")
 
-    r_mov = render_hoja_movimiento(s, arm, cam)
-    armar_hoja(os.path.join(SALIDA, "movimiento_hoja.png"), r_mov)
-    print("Hoja de movimiento/salto lista.")
+    if toca("poses"):
+        r_poses = render_hoja_poses(s, arm, cam)
+        armar_hoja(os.path.join(SALIDA, "poses_hoja.png"), r_poses)
+        print("Hoja de poses lista.")
 
-    r_expr = render_hoja_expresiones(s, arm, cam)
-    armar_hoja(os.path.join(SALIDA, "expresiones_hoja.png"), r_expr)
-    print("Hoja de expresiones faciales lista.")
+    if toca("movimiento"):
+        r_mov = render_hoja_movimiento(s, arm, cam)
+        armar_hoja(os.path.join(SALIDA, "movimiento_hoja.png"), r_mov)
+        print("Hoja de movimiento/salto lista.")
 
-    r_mantos = render_hoja_mantos(s, arm, cam)
-    armar_hoja(os.path.join(SALIDA, "mantos_hoja.png"), r_mantos)
-    print("Hoja de mantos lista.")
+    if toca("expresiones"):
+        r_expr = render_hoja_expresiones(s, arm, cam)
+        armar_hoja(os.path.join(SALIDA, "expresiones_hoja.png"), r_expr)
+        print("Hoja de expresiones faciales lista.")
+
+    if toca("mantos"):
+        r_mantos = render_hoja_mantos(s, arm, cam)
+        armar_hoja(os.path.join(SALIDA, "mantos_hoja.png"), r_mantos)
+        print("Hoja de mantos lista.")
 
     if hacer_video:
         render_video_demo(s, arm, cam)

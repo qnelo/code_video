@@ -11,6 +11,7 @@ import bpy
 from mathutils import Vector
 
 from . import anatomia as A
+from .malla import LABIO_COMISURA_Y, labio_z
 from .rig import _agregar_driver_prop
 
 
@@ -22,6 +23,32 @@ def _dist_segmento(p: Vector, a: Vector, b: Vector) -> tuple[float, float]:
     t = max(0.0, min(1.0, (p - a).dot(ab) / l2))
     proj = a + ab * t
     return (p - proj).length, t
+
+
+def _peso_mandibula(q: Vector) -> float:
+    """Peso de la mandíbula (0..1) para un punto en el espacio v1.
+
+    Sigue a la mandíbula todo lo que queda bajo la línea del labio, que corre por el costado hasta la
+    comisura bajo el ojo (corte neto en la ranura); entre la comisura y la articulación queda una
+    transición corta. Detrás de la articulación ya no hay mandíbula.
+    """
+    if q.y < LABIO_COMISURA_Y:
+        z_c, ancho = labio_z(q), 0.0025
+    else:
+        t = min(1.0, (q.y - LABIO_COMISURA_Y) / (-0.220 - LABIO_COMISURA_Y))
+        z_com = labio_z(Vector((q.x, LABIO_COMISURA_Y, 0.0)))
+        z_c, ancho = z_com + (0.2870 - z_com) * t, 0.0025 + 0.0060 * t
+    f_z = min(1.0, max(0.0, 0.5 + (z_c - q.z) / ancho))
+    f_y = min(1.0, max(0.0, (-0.214 - q.y) / 0.016))
+    return f_z * f_y
+
+
+def _sumar_normalizado(destino: dict, pesos: dict, factor: float):
+    """Suma `pesos` normalizados a 1 y escalados por `factor` en `destino`."""
+    total = sum(pesos.values())
+    if total > 1e-8:
+        for h, w in pesos.items():
+            destino[h] = destino.get(h, 0.0) + factor * w / total
 
 
 def _asignar_pesos_cuerpo(cuerpo: bpy.types.Object, arm_obj: bpy.types.Object):
@@ -69,12 +96,23 @@ def _asignar_pesos_cuerpo(cuerpo: bpy.types.Object, arm_obj: bpy.types.Object):
             return 0.038
         return 0.048  # columna y pelvis más fluidas en arco/salto/estiramiento
 
+    # Pertenencia a los tubos de las patas (marcada al construir la malla, interpolada por la
+    # subdivisión): decide qué es pata y qué es tronco, sin umbrales de altura
+    attrs = cuerpo.data.attributes
+    pata_del = [d.value for d in attrs["pata_del"].data]
+    pata_tras = [d.value for d in attrs["pata_tras"].data]
+    labio = [d.value for d in attrs["labio"].data]  # +1 arriba / -1 abajo de la boca (malla.py)
+    mandibula = [d.value for d in attrs["mandibula"].data]  # piel de la mandíbula, por topología
+
     for v in cuerpo.data.vertices:
         p = v.co
+        q = A.ref(p)  # las regiones están escritas en el espacio v1
+        en_pata = max(pata_del[v.index], pata_tras[v.index])
         pesos = {}
 
         # A) Cola (detrás del sacro)
-        en_cola = p.y > 0.155 and abs(p.x) < 0.038 and p.z < 0.275
+        # (z > 0.13 deja fuera el talón, que con el corvejón real queda detrás de y = 0.155)
+        en_cola = q.y > 0.155 and abs(q.x) < 0.038 and 0.13 < q.z < 0.275
         if en_cola:
             candidatos = huesos_cola + ["pelvis"]
             for h in candidatos:
@@ -82,81 +120,105 @@ def _asignar_pesos_cuerpo(cuerpo: bpy.types.Object, arm_obj: bpy.types.Object):
                 s = sigma_hueso(h)
                 w = math.exp(-0.5 * (d / s) ** 2)
                 if h == "pelvis":
-                    w *= max(0.0, min(1.0, (0.200 - p.y) / 0.045))
+                    w *= max(0.0, min(1.0, (0.200 - q.y) / 0.045))
                 if w > 0.004:
                     pesos[h] = w
 
         # B) Orejas (encima del cráneo lateral)
-        elif p.z > 0.338 and abs(p.x) > 0.012 and -0.250 < p.y < -0.192:
-            signo = 1 if p.x >= 0 else -1
+        elif q.z > 0.338 and abs(q.x) > 0.012 and -0.250 < q.y < -0.192:
+            signo = 1 if q.x >= 0 else -1
             candidatos = huesos_oreja[signo] + ["head"]
             for h in candidatos:
                 d, _ = _dist_segmento(p, *seg[h])
                 s = sigma_hueso(h)
                 w = math.exp(-0.5 * (d / s) ** 2)
                 if h == "head":
-                    w *= max(0.0, min(1.0, (0.356 - p.z) / 0.018))
+                    w *= max(0.0, min(1.0, (0.356 - q.z) / 0.018))
                 if w > 0.004:
                     pesos[h] = w
 
         # C) Cabeza y mandíbula
-        elif p.y < -0.196 and p.z > 0.252:
-            en_mandibula = p.z < 0.281 and p.y < -0.220 and abs(p.x) < 0.030
-            if en_mandibula:
-                d_jaw, _ = _dist_segmento(p, *seg["jaw"])
-                f_z = max(0.0, min(1.0, (0.281 - p.z) / 0.008))
-                f_y = max(0.0, min(1.0, (-0.220 - p.y) / 0.016))
-                w_jaw = f_z * f_y * math.exp(-0.5 * (d_jaw / 0.022) ** 2)
-                pesos["jaw"] = max(0.0, w_jaw)
-                pesos["head"] = max(0.05, 1.0 - w_jaw)
-            else:
-                pesos["head"] = 1.0
-            if p.y > -0.225:
-                f_n = max(0.0, min(1.0, (p.y + 0.225) / 0.029))
+        elif q.y < -0.196 and q.z > 0.252:
+            w_jaw = _peso_mandibula(q)
+            delante = q.y < LABIO_COMISURA_Y - 0.002
+            if labio[v.index] > 0.5:      # lado de arriba de la ranura y paladar: cabeza
+                w_jaw = 0.0
+            elif labio[v.index] < -0.5 or mandibula[v.index] > 0.5:  # labio inferior y mandíbula
+                w_jaw = min(1.0, max(0.0, (-0.214 - q.y) / 0.016))
+            elif delante:                 # delante de la comisura, lo que no es mandíbula es cabeza
+                w_jaw = 0.0
+            pesos["head"] = 1.0 - w_jaw
+            if w_jaw > 0.0:
+                pesos["jaw"] = w_jaw
+            if q.y > -0.225:
+                f_n = max(0.0, min(1.0, (q.y + 0.225) / 0.029))
                 pesos["neck_3"] = f_n * 0.78
                 pesos["neck_2"] = f_n * 0.22
 
-        # D) Extremidades medias y bajas (separadas del torso: Z < 0.146)
-        elif p.z < 0.146:
-            signo = 1 if p.x >= 0 else -1
-            candidatos = huesos_del[signo] if p.y < -0.01 else huesos_tras[signo]
-            for h in candidatos:
-                d, _ = _dist_segmento(p, *seg[h])
-                s = sigma_hueso(h)
-                w = math.exp(-0.5 * (d / s) ** 2)
-                if w > 0.002:
-                    pesos[h] = w
-
-        # E) Tronco, cuello y transición muscular de hombros y caderas/pliegue inguinal
+        # D/E) Patas y tronco, mezclados según la marca de pata (0 = tronco, 1 = tubo de la pata):
+        # en la unión la piel sigue a la pata y al tronco a la vez, sin aristas que se estiren
         else:
-            signo = 1 if p.x >= 0 else -1
-            candidatos = list(huesos_columna) + list(huesos_cuello) + ["head"]
-            if abs(p.x) > 0.012:
-                if p.y < -0.03:
-                    candidatos.extend(huesos_del[signo][:3])  # scapula, humerus, forearm
-                if p.y > 0.02:
-                    candidatos.extend(huesos_tras[signo][:2])  # thigh, shin
-            for h in candidatos:
-                d, _ = _dist_segmento(p, *seg[h])
-                s = sigma_hueso(h)
-                w = math.exp(-0.5 * (d / s) ** 2)
-                # Atenuación gradual en lomo superior para mantener columna estable
-                if h.startswith(("humerus", "forearm", "thigh", "shin")) and p.z > 0.228:
-                    w *= max(0.0, min(1.0, (0.256 - p.z) / 0.028))
-                if h.startswith("scapula") and p.z > 0.172 and -0.158 < p.y < -0.060:
-                    w *= 1.30
-                if w > 0.004:
-                    pesos[h] = w
+            signo = 1 if q.x >= 0 else -1
+            t_pata = min(1.0, max(0.0, (en_pata - 0.25) / 0.75))
+            if t_pata > 0.0:
+                es_del = pata_del[v.index] > pata_tras[v.index]
+                p_pata = {}
+                for h in (huesos_del if es_del else huesos_tras)[signo]:
+                    d, _ = _dist_segmento(p, *seg[h])
+                    w = math.exp(-0.5 * (d / sigma_hueso(h)) ** 2)
+                    if w > 0.002:
+                        p_pata[h] = w
+                _sumar_normalizado(pesos, p_pata, t_pata)
+            if t_pata < 1.0:
+                candidatos = list(huesos_columna) + list(huesos_cuello) + ["head"]
+                # El tronco solo sigue a la escápula, el húmero y el muslo, y menos hacia la línea
+                # media del vientre: rodilla y codo quedan a centímetros del vientre pero esa piel
+                # no los sigue (si no, se estira al mover las patas)
+                f_lat = min(1.0, max(0.0, (abs(q.x) - 0.012) / 0.025))
+                # Rampas en Y (no cortes): el húmero pesa delante de la mitad del cuerpo, el muslo detrás
+                f_del = min(1.0, max(0.0, (0.010 - q.y) / 0.040))
+                f_tras = min(1.0, max(0.0, (q.y - 0.000) / 0.050))
+                if f_lat > 0.0:
+                    if f_del > 0.0:
+                        candidatos.extend(huesos_del[signo][:2])  # scapula, humerus
+                    if f_tras > 0.0:
+                        candidatos.append(huesos_tras[signo][0])  # thigh
+                p_tronco = {}
+                for h in candidatos:
+                    d, _ = _dist_segmento(p, *seg[h])
+                    w = math.exp(-0.5 * (d / sigma_hueso(h)) ** 2)
+                    if h.startswith(("humerus", "thigh")):
+                        w *= f_lat * (f_del if h.startswith("humerus") else f_tras)
+                    elif h.startswith("scapula"):
+                        w *= f_del
+                    # Atenuación gradual en lomo superior para mantener columna estable
+                    if h.startswith(("humerus", "thigh")) and q.z > 0.228:
+                        w *= max(0.0, min(1.0, (0.256 - q.z) / 0.028))
+                    if h.startswith("scapula") and q.z > 0.172 and -0.158 < q.y < -0.060:
+                        w *= 1.30
+                    if w > 0.004:
+                        p_tronco[h] = w
+                _sumar_normalizado(pesos, p_tronco, 1.0 - t_pata)
+
+        # Bajo la mandíbula (garganta): la piel entre las ramas mandibulares la sigue y se funde con el
+        # cuello hacia abajo; si no, al abrir la boca la mandíbula atraviesa la garganta
+        if q.y < -0.205 and 0.226 < q.z <= 0.252:
+            base_g = min(1.0, max(0.0, (-0.214 - q.y) / 0.016)) if mandibula[v.index] > 0.5 else _peso_mandibula(q)
+            w_g = base_g * min(1.0, max(0.0, (q.z - 0.230) / 0.020))
+            if w_g > 0.0:
+                for h in pesos:
+                    pesos[h] *= 1.0 - w_g
+                pesos["jaw"] = pesos.get("jaw", 0.0) + w_g
 
         # Peso suave de respiración en costillas bajas
-        if -0.115 < p.y < -0.010 and 0.130 < p.z < 0.215:
+        if -0.115 < q.y < -0.010 and 0.130 < q.z < 0.215:
             d_br, _ = _dist_segmento(p, *seg["breathing"])
             w_br = 0.22 * math.exp(-0.5 * (d_br / 0.044) ** 2)
             if w_br > 0.02:
                 pesos["breathing"] = w_br
 
-        if not pesos:
-            pesos["spine_thoracic_1"] = 1.0
+        if not pesos:  # respaldo: el hueso que deforma más cercano
+            pesos[min(seg, key=lambda h: _dist_segmento(p, *seg[h])[0])] = 1.0
         top = sorted(pesos.items(), key=lambda kv: kv[1], reverse=True)[:4]
         suma = sum(w for _, w in top)
         if suma > 1e-8:
@@ -239,14 +301,20 @@ def _crear_shape_keys(cuerpo: bpy.types.Object, arm_obj: bpy.types.Object):
                 else:
                     nuevo_up = up - 0.0014 * w
             elif modo == "tuerta":
-                nuevo_up = up + (linea_z - up) * min(1.0, 1.35 * w)
+                # Cuenca sin globo ocular: párpados cerrados sobre una depresión suave/plana (sin bulto!)
+                nuevo_up = up + (linea_z - up) * min(1.0, 1.40 * w)
             else:
                 continue
 
             target_dir = (eje_ojo * max(0.002, fwd) + eje_lat * lat + eje_up * nuevo_up).normalized()
-            radio_objetivo = max(dist, ojo_r + 0.0024)
-            if modo in ("blink", "tuerta"):
+            if modo == "tuerta":
+                centro_w = max(0.0, 1.0 - (lat / 0.0130) ** 2) * w_rad
+                radio_plano = ojo_r - 0.0018
+                radio_objetivo = dist + (radio_plano - dist) * min(1.0, 0.92 * centro_w)
+            elif modo == "blink":
                 radio_objetivo = max(dist, ojo_r + 0.0030)
+            else:
+                radio_objetivo = max(dist, ojo_r + 0.0024)
             sk.data[i].co = ojo_c + target_dir * radio_objetivo
 
     for nom, sgn, mod in [
@@ -256,13 +324,21 @@ def _crear_shape_keys(cuerpo: bpy.types.Object, arm_obj: bpy.types.Object):
     ]:
         aplicar_parpado(nuevo_sk(nom), sgn, mod)
 
-    sk_wide = nuevo_sk("wide_eyes")
-    aplicar_parpado(sk_wide, 1, "wide")
-    aplicar_parpado(sk_wide, -1, "wide")
+    sk_wide_l = nuevo_sk("wide_eyes.L")
+    aplicar_parpado(sk_wide_l, 1, "wide")
+    sk_wide_r = nuevo_sk("wide_eyes.R")
+    aplicar_parpado(sk_wide_r, -1, "wide")
 
     # Bufido (`snarl_hiss`)
+    coords_v1 = [A.ref(c) for c in coords_base]  # regiones del espacio v1
+    # Dentro de la boca solo se mueve el labio interior: la encía queda con los dientes
+    prof = [d.value for d in cuerpo.data.attributes["boca_prof"].data]
+    labio = [d.value for d in cuerpo.data.attributes["labio"].data]
+    mandibula = [d.value for d in cuerpo.data.attributes["mandibula"].data]
     sk_snarl = nuevo_sk("snarl_hiss")
-    for i, p in enumerate(coords_base):
+    for i, p in enumerate(coords_v1):
+        if prof[i] > 0.3:
+            continue
         if p.y < -0.250 and 0.277 < p.z < 0.308 and abs(p.x) < 0.025:
             dx = (abs(p.x) - 0.009) / 0.010
             dy = (p.y + 0.274) / 0.011
@@ -277,10 +353,27 @@ def _crear_shape_keys(cuerpo: bpy.types.Object, arm_obj: bpy.types.Object):
             if w_br > 0.02:
                 sk_snarl.data[i].co += Vector((0.0, 0.0016 * w_br, 0.0014 * w_br))
 
+    # Labios al abrir la boca: el superior se retrae hasta 3 mm (más sobre los caninos que en la línea
+    # media) y deja ver encía y caninos; el inferior baja 1,2 mm. Lo maneja el giro de la mandíbula.
+    sk_abre = nuevo_sk("labio_abre")
+    for i, q in enumerate(coords_v1):
+        if prof[i] > 0.2 or q.y > LABIO_COMISURA_Y or q.z < 0.262:
+            continue
+        dz = q.z - labio_z(q)
+        w_y = min(1.0, (LABIO_COMISURA_Y - q.y) / 0.008)
+        ax = abs(q.x)
+        abajo = labio[i] < -0.5 or mandibula[i] > 0.5  # lado por topología, no por altura
+        if not abajo:
+            w = max(0.0, 1.0 - max(0.0, dz) / 0.007) * w_y * (0.45 + 0.55 * min(1.0, ax / 0.006))
+            sk_abre.data[i].co.z += 0.0030 * w
+        else:
+            w = max(0.0, 1.0 - max(0.0, -dz) / 0.004) * w_y
+            sk_abre.data[i].co.z -= 0.0012 * w
+
     # Almohadillas de bigotes adelante / atrás
     sk_wfwd = nuevo_sk("whiskers_forward")
     sk_wbck = nuevo_sk("whiskers_back")
-    for i, p in enumerate(coords_base):
+    for i, p in enumerate(coords_v1):
         if p.y < -0.258 and 0.276 < p.z < 0.295 and abs(p.x) < 0.022:
             d2 = ((abs(p.x) - 0.010) / 0.009) ** 2 + ((p.y + 0.274) / 0.009) ** 2 + ((p.z - 0.285) / 0.007) ** 2
             w = math.exp(-0.5 * d2)
@@ -292,7 +385,7 @@ def _crear_shape_keys(cuerpo: bpy.types.Object, arm_obj: bpy.types.Object):
     # Morfología genérica: contextura robusta / esbelta
     sk_rob = nuevo_sk("contextura_robusta")
     sk_esb = nuevo_sk("contextura_esbelta")
-    for i, p in enumerate(coords_base):
+    for i, p in enumerate(coords_v1):
         if -0.170 < p.y < 0.155 and p.z > 0.125:
             w_y = math.exp(-0.5 * ((p.y + 0.01) / 0.12) ** 2)
             w_z = max(0.0, min(1.0, (p.z - 0.125) / 0.045))
@@ -308,11 +401,39 @@ def _crear_shape_keys(cuerpo: bpy.types.Object, arm_obj: bpy.types.Object):
             sk_esb.data[i].co -= Vector((sx * 0.0035 * w, 0.0, 0.0))
 
     kb = cuerpo.data.shape_keys.key_blocks
+    # labio_abre sigue el giro de la mandíbula (0 cerrada, 1 a ~40°)
+    fc = kb["labio_abre"].driver_add("value")
+    var = fc.driver.variables.new()
+    var.name, var.type = "r", "TRANSFORMS"
+    var.targets[0].id = arm_obj
+    var.targets[0].bone_target = "jaw"
+    var.targets[0].transform_type = "ROT_X"
+    var.targets[0].rotation_mode = "XYZ"
+    var.targets[0].transform_space = "LOCAL_SPACE"
+    fc.driver.expression = "min(1.0, abs(r) / 0.70)"
+
+    def _driver_wide_sin_tuerta(destino, prop_tuerta: str):
+        fc_w = destino.driver_add("value")
+        drv = fc_w.driver
+        drv.type = "SCRIPTED"
+        drv.expression = "w * (1.0 - t)"
+        vw = drv.variables.new()
+        vw.name, vw.type = "w", "SINGLE_PROP"
+        vw.targets[0].id_type = "OBJECT"
+        vw.targets[0].id = arm_obj
+        vw.targets[0].data_path = '["wide_eyes"]'
+        vt = drv.variables.new()
+        vt.name, vt.type = "t", "SINGLE_PROP"
+        vt.targets[0].id_type = "OBJECT"
+        vt.targets[0].id = arm_obj
+        vt.targets[0].data_path = f'["{prop_tuerta}"]'
+
     _agregar_driver_prop(arm_obj, kb["blink.L"], "value", "blink_L")
     _agregar_driver_prop(arm_obj, kb["blink.R"], "value", "blink_R")
     _agregar_driver_prop(arm_obj, kb["squint.L"], "value", "squint_L")
     _agregar_driver_prop(arm_obj, kb["squint.R"], "value", "squint_R")
-    _agregar_driver_prop(arm_obj, kb["wide_eyes"], "value", "wide_eyes")
+    _driver_wide_sin_tuerta(kb["wide_eyes.L"], "tuerta_L")
+    _driver_wide_sin_tuerta(kb["wide_eyes.R"], "tuerta_R")
     _agregar_driver_prop(arm_obj, kb["tuerta.L"], "value", "tuerta_L")
     _agregar_driver_prop(arm_obj, kb["tuerta.R"], "value", "tuerta_R")
     _agregar_driver_prop(arm_obj, kb["snarl_hiss"], "value", "snarl_hiss")

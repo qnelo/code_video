@@ -57,7 +57,8 @@ def crear_gato(coleccion=None, nombre: str = "Gato", preset: str = "ATIGRADO_NAR
 
     mats = aplicar_materiales(partes, arm, preset=preset, overrides=overrides)
     pelaje = construir_pelaje(coleccion, partes["cuerpo"], arm, mats["pelaje"],
-                              cantidad=cantidad_pelo, largo_pelo=largo_pelo, semilla=semilla)
+                              cantidad=cantidad_pelo, largo_pelo=largo_pelo, semilla=semilla,
+                              tuerta=mats["cfg"].get("tuerta"))
     bigotes = construir_bigotes(coleccion, partes["cuerpo"], arm, mats["bigotes"], semilla=semilla + 59)
 
     # Desactivar temporalmente el deformador de Hair Curves en viewport al hornear acciones
@@ -82,6 +83,7 @@ def crear_gato(coleccion=None, nombre: str = "Gato", preset: str = "ATIGRADO_NAR
         partes["ojo_r"].name = f"{nombre}_Ojo.R"
         partes["lengua"].name = f"{nombre}_Lengua"
         partes["dientes"].name = f"{nombre}_Dientes"
+        partes["dientes_inf"].name = f"{nombre}_Dientes_Inf"
         pelaje.name = f"{nombre}_Pelaje"
         bigotes.name = f"{nombre}_Bigotes"
         for k, g in partes["garras"].items():
@@ -125,7 +127,8 @@ def main():
     args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     preset = "ATIGRADO_NARANJA"
     cantidad_pelo = 64000
-    largo_pelo = 1.0
+    largo_pelo = None
+    contextura = None
     salida = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gato_generico.blend")
 
     i = 0
@@ -139,11 +142,19 @@ def main():
         elif args[i] == "--largo-pelo" and i + 1 < len(args):
             largo_pelo = float(args[i + 1])
             i += 2
+        elif args[i] == "--contextura" and i + 1 < len(args):
+            contextura = float(args[i + 1])
+            i += 2
         elif args[i] == "--salida" and i + 1 < len(args):
             salida = os.path.abspath(args[i + 1])
             i += 2
         else:
             i += 1
+
+    if largo_pelo is None:
+        largo_pelo = 1.12 if preset == "CAFE" else 1.0
+    if contextura is None:
+        contextura = 0.25 if preset == "CAFE" else 0.0
 
     t0 = time.time()
     _limpiar_escena_fabrica()
@@ -157,7 +168,7 @@ def main():
     s.collection.children.link(col)
     gato = crear_gato(coleccion=col, nombre="Gato", preset=preset,
                       cantidad_pelo=cantidad_pelo, largo_pelo=largo_pelo,
-                      hornear_acciones=True)
+                      contextura=contextura, hornear_acciones=True)
 
     # Marcar la colección principal como Asset de Blender 5.x para drag-and-drop en Asset Browser!
     col.asset_mark()
