@@ -46,10 +46,15 @@ Con el CLI oficial de Google Colab instalado en esta placa ARM64:
 ```sh
 uv tool install --with keyrings.alt google-colab-cli
 ```
-y configurado `~/.config/python_keyring/keyringrc.cfg` con `default-keyring=keyrings.alt.file.PlaintextKeyring` (necesario en Linux headless sin SecretService), basta autorizar una vez (`colab --auth=oauth2 whoami`) para operar VMs GPU T4 100 % desde terminal:
-- `colab --auth=oauth2 new -s <sesion> --gpu T4` — levanta el runtime NVIDIA Tesla T4 (15 GB VRAM).
-- `colab --auth=oauth2 exec -s <sesion> --timeout 120` — ejecuta código Python (ojo: el timeout por silencio por defecto es `30 s`; para procesos largos usa `--timeout` o lanza Blender detached con `start_new_session=True` escribiendo a `/content/render.log` mientras un hilo sincroniza PNGs > 0 bytes a `gdrive:` con `rclone`).
-- `colab --auth=oauth2 status -s <sesion>` / `colab --auth=oauth2 stop -s <sesion>` — consulta estado y libera la VM al terminar para no consumir unidades de cómputo.
+y configurado `~/.config/python_keyring/keyringrc.cfg` con `default-keyring=keyrings.alt.file.PlaintextKeyring` (necesario en Linux headless sin SecretService), basta autorizar una vez (`colab --auth=oauth2 whoami`) para operar VMs GPU 100 % desde terminal:
+- **GPU más potente disponible en esta cuenta (`kmilo.wtf@gmail.com`):** **`--gpu L4`** (`NVIDIA L4`,
+  24 GB VRAM Ada Lovelace con RT Cores, 12 vCPUs, 52 GB RAM, **`2,73 compute units/h`**). Probado:
+  `H100` fue rechazada por entitlement del plan; `G4` y `A100` vencieron timeout sin asignación;
+  `L4` asignó en segundos. Además de ser **3× más rápida que la `T4`**, cuesta **31 % menos compute
+  units por cuadro** (`0,00458 u/cuadro` vs. `0,00660 u/cuadro`).
+- `colab --auth=oauth2 new -s <sesion> --gpu L4` — levanta el runtime NVIDIA L4 (respaldo `--gpu T4`).
+- `colab --auth=oauth2 exec -s <sesion> --timeout 120` — ejecuta código Python (el timeout por silencio por defecto es `30 s`; para procesos largos usa `--timeout` o lanza Blender detached con `start_new_session=True` escribiendo a `/content/render.log` mientras un hilo sincroniza PNGs > 0 bytes a `gdrive:` con `rclone`).
+- `colab --auth=oauth2 usage` / `status -s <sesion>` / `stop -s <sesion>` — consulta saldo/consumo de compute units y libera la VM al terminar para no gastar saldo ocioso.
 
 ### 3. Preparar y subir cualquier proyecto a Google Colab (flujo híbrido Drive + Notebook)
 Desde la raíz del repo:
@@ -70,6 +75,7 @@ Si la sesión se corta, basta volver a ejecutar las celdas para reanudar sin rep
 ```
 Consulta `gdrive:BlenderColab/<proyecto>/frames/`, cuenta cuadros válidos vs placeholders vacíos y
 calcula `s/cuadro` medio, reciente y `cuadros/h` para comparar con:
+- **Google Colab `L4` optimizada (NVIDIA L4 24 GB + 12 vCPUs + 52 GB RAM, Cycles OPTIX 1080p, 32 muestras, 48k pelo + OIDN GPU + Persistent Data):** **`6,04 s/cuadro`** (`596 cuadros/h`, **~42 min** para toda la escena 1 en 1080p Full HD; **`2,73 u/h` → `0,00458 u/cuadro` → ~`1,92 compute units` por escena 1**). **Opción más rápida y más barata por cuadro en Colab.**
+- **Google Colab `T4` optimizada (Tesla T4 15 GB + 2 vCPUs, Cycles OPTIX 1080p, 32 muestras, 48k pelo + OIDN GPU + Persistent Data):** **`18,01 s/cuadro`** (`200 cuadros/h`, ~**2 h 06 min** para escena 1; **`1,32 u/h` → `0,00660 u/cuadro` → ~`2,77 compute units` por escena 1**; sin optimizar tardaba `63,14 s/cuadro`, ver `optimizar-cycles-gpu-en-colab-t4.md`).
+- **Máquina Pop!_OS (`ssh pop-os` → `qnelo@100.68.85.86`, repo `/home/qnelo/develop/personal/videos-por-codigo`, Ryzen 9 8945HS 16 hilos + Radeon 780M, EEVEE 720p):** **`7,94 s/cuadro`** (`453,4 cuadros/h`, **55,4 min** para toda la escena 1, costo `$0`).
 - **Orange Pi 5 (local ARM64, Cycles CPU 720p, 24 muestras, sin denoiser):** ~`109,6 s/cuadro` (escena 1, ~12,8 h) a ~`151,8 s/cuadro` (escena 2).
-- **Máquina Pop!_OS (`ssh pop-os` → `qnelo@100.68.85.86`, repo `/home/qnelo/develop/personal/videos-por-codigo`, Ryzen 9 8945HS 16 hilos + Radeon 780M, EEVEE 720p):** **`7,94 s/cuadro`** (`453,4 cuadros/h`, **55,4 min** para toda la escena 1).
-- **Google Colab (GPU NVIDIA T4 15 GB + 2 vCPUs, Cycles OPTIX 1080p, 32 muestras, 48k pelo + OIDN GPU + Persistent Data + Ribbons/1):** **`17,38 s/cuadro`** (`207,2 cuadros/h`, ~**2 h** para toda la escena 1 en 1080p Full HD; sin optimizar tardaba `63,14 s/cuadro`, ver `optimizar-cycles-gpu-en-colab-t4.md`).

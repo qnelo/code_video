@@ -47,11 +47,17 @@ Code como `CLAUDE.md`, que es un enlace simbólico a este archivo. Edita solo `A
      estación Linux x86_64 (**AMD Ryzen 9 8945HS**, 16 hilos + **Radeon 780M Phoenix3**) accesible
      sin contraseña por llave pública vía Tailscale; ideal para renderizado final rápido en red local
      (EEVEE con GPU nativa: ~`7,9 s/cuadro` en 720p).
-   - **Google Colab (GPU NVIDIA T4 + Google Drive persistente):** para renderizado final gratuito en
+   - **Google Colab (GPU NVIDIA L4 / T4 + Google Drive persistente):** para renderizado final en
      la nube, tolerante a desconexiones e incremental por fotogramas PNG. En esta placa está
      configurado tanto `rclone` (`gdrive:`) como el CLI oficial **`google-colab-cli`** (`colab --auth=oauth2`,
-     con `keyrings.alt` headless), lo que permite provisionar la T4, lanzar Blender 5.0.1, monitorear
+     con `keyrings.alt` headless), lo que permite provisionar la GPU, lanzar Blender 5.0.1, monitorear
      el avance, descargar el `.mp4` final y apagar la VM (`colab stop`) sin abrir navegador:
+     - **GPU recomendada en esta cuenta (`kmilo.wtf@gmail.com`):** **`--gpu L4`** (NVIDIA L4,
+       24 GB VRAM Ada Lovelace con RT Cores + 12 vCPUs + 52 GB RAM, **`2,73 u/h`**). Es la GPU más
+       potente disponible en la cuenta (`H100` rechazada por plan; `G4` y `A100` sin asignación),
+       rinde **`~6,0 s/cuadro`** en 1080p Cycles OPTIX + OIDN GPU (**3× más rápida y 31 % más barata
+       por cuadro** que la `T4` a `1,32 u/h` / `18,0 s/cuadro`). Usa `--gpu T4` solo como respaldo si
+       `L4` no tuviera cupo.
 
      ```sh
      ./colab.sh proyectos/mi-video --subir   # genera _colab.blend + .ipynb, sube a Drive y da link 1-clic a Colab
@@ -62,7 +68,7 @@ Code como `CLAUDE.md`, que es un enlace simbólico a este archivo. Edita solo `A
      El notebook y el runner detectan la versión exacta de Blender instalada localmente, limpian
      placeholders vacíos (0 bytes) de cortes previos, activan Cycles GPU (`OPTIX` con respaldo `CUDA`)
      y compilan el `.mp4` al completarse el rango. El procedimiento completo (incluido `google-colab-cli`,
-     `rclone` OAuth headless y comparativa de velocidades) está en
+     `rclone` OAuth headless y comparativa de velocidades/costos) está en
      `aprendizajes/las-gatas-y-el-dragon/render-en-google-colab-y-entornos.md`.
 
    **Con el motor web (`escena.ts` / `escena.js`):**
