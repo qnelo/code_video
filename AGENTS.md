@@ -38,6 +38,31 @@ Code como `CLAUDE.md`, que es un enlace simbólico a este archivo. Edita solo `A
    rápida tipo Workbench / Matcap sin sombreado PBR pesado ni pelo), **salvo que el usuario pida
    explícitamente "renderizado completo" o "renderizado final"**.
 
+   **Dónde renderizar (local, Pop!_OS o Google Colab):** cuando se pida generar un video en
+   Blender, se puede elegir entre tres destinos (si el usuario pide renderizado final sin indicar
+   dónde, ofrece o confirma cuál usar):
+   - **Local (esta máquina Linux ARM64):** ideal para `--playblast`, cuadros sueltos (`--cuadro`) y
+     construir/empaquetar `.blend`. Sin GPU ni `libEGL`, Cycles corre en CPU y sin OIDN.
+   - **Máquina Pop!_OS:** estación Linux x86_64/GPU para renderizado final rápido en red local
+     (EEVEE o Cycles con GPU y denoiser nativo) usando este mismo repo o el `.blend` empaquetado.
+   - **Google Colab (GPU NVIDIA T4 + Google Drive persistente):** para renderizado final gratuito en
+     la nube, tolerante a desconexiones e incremental por fotogramas PNG. En esta placa está
+     configurado tanto `rclone` (`gdrive:`) como el CLI oficial **`google-colab-cli`** (`colab --auth=oauth2`,
+     con `keyrings.alt` headless), lo que permite provisionar la T4, lanzar Blender 5.0.1, monitorear
+     el avance, descargar el `.mp4` final y apagar la VM (`colab stop`) sin abrir navegador:
+
+     ```sh
+     ./colab.sh proyectos/mi-video --subir   # genera _colab.blend + .ipynb, sube a Drive y da link 1-clic a Colab
+     ./colab.sh proyectos/mi-video --estado  # consulta cuadros listos y velocidad (s/cuadro) en Drive
+     ./colab.sh ruta/a/mi_escena.blend --subir
+     ```
+
+     El notebook y el runner detectan la versión exacta de Blender instalada localmente, limpian
+     placeholders vacíos (0 bytes) de cortes previos, activan Cycles GPU (`OPTIX` con respaldo `CUDA`)
+     y compilan el `.mp4` al completarse el rango. El procedimiento completo (incluido `google-colab-cli`,
+     `rclone` OAuth headless y comparativa de velocidades) está en
+     `aprendizajes/las-gatas-y-el-dragon/render-en-google-colab-y-entornos.md`.
+
    **Con el motor web (`escena.ts` / `escena.js`):**
 
    ```sh
@@ -65,6 +90,9 @@ en renderizar con EEVEE en esta máquina. Las plantillas web (`plantilla-canvas`
 - `plantilla-canvas/escena.ts`: punto de partida para HTML5 Canvas 2D (`CONFIG` + `draw(ctx, frameNumber, progress)`).
 - `plantilla-svg/escena.ts`: punto de partida para SVG vectorial (`CONFIG` + `draw(svg, frameNumber, progress)`).
 - `plantilla-three/escena.ts`: punto de partida para Three.js WebGL (`CONFIG` + `setup()` + `draw()`).
+- `colab.sh`: prepara un proyecto Blender (`escena.py` o `.blend`) para Google Colab empaquetando
+  recursos, configurando PNG incremental (`use_overwrite=False`, `use_placeholder=True`) y generando
+  `render_blender_colab.ipynb` con la versión exacta de Blender local.
 - `motor-web/`: visor Vite (`visor.html` / `visor.ts`), orquestador Playwright + FFmpeg (`renderizar.ts`),
   preview (`preview.ts`) y validador multimodal (`validar.ts`).
 - `proyectos/<video>/`: un video. Sus recursos (audio, imágenes, `.blend`) van en la misma carpeta y
@@ -138,6 +166,12 @@ Los aprendizajes de este repo viven aquí; no se copian a otras bases de notas.
   para que el ruido cambie entre cuadros; sobre PNGs ya renderizados con semilla fija, el filtro
   espacial de FFmpeg `removegrain=17,nlmeans=s=9:p=7:r=11` elimina puntos blancos y grano sin borrar
   el pelaje (ver `aprendizajes/las-gatas-y-el-dragon/denoiser-sin-oidn-y-semilla-animada-cycles.md`).
+- En compilaciones ARM64 sin OIDN/OptiX, `scene.cycles.bl_rna.properties['denoiser'].enum_items`
+  está vacío: asignar `scene.cycles.denoiser = 'OPTIX'` localmente falla. Al preparar un `.blend`
+  para Colab/GPU, comprueba `enum_items` localmente y fija el backend + denoiser `OPTIX` en un script
+  de arranque dentro del entorno con GPU. Además, antes de reanudar un render con
+  `use_placeholder = True` y `use_overwrite = False`, borra los `.png` de `0 bytes` dejados por
+  sesiones cortadas (ver `aprendizajes/las-gatas-y-el-dragon/render-en-google-colab-y-entornos.md`).
 - Con `ik_stretch`, los hijos del último hueso de la cadena heredan su escala: ponles
   `bone.inherit_scale = "NONE"`. Además, aísla los pesos de la malla rígida hija (p. ej. cráneo y
   cuencas oculares en `head`) para que no hereden peso del último hueso estirado (`neck_07`), o la
