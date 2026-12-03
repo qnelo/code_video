@@ -3,14 +3,14 @@
 # con GPU NVIDIA T4 y Google Drive persistente (PNG incremental y tolerante a desconexiones).
 #
 # Uso:
-#   ./colab.sh proyectos/las-gatas-y-el-dragon [--720p] [--muestras 32] [--escena N] [--motor cycles|eevee] [--subir]
+#   ./colab.sh proyectos/las-gatas-y-el-dragon [--720p] [--playblast] [--muestras 32] [--escena N] [--motor cycles|eevee] [--subir]
 #   ./colab.sh proyectos/las-gatas-y-el-dragon --estado [--drive-dir RUTA]
-#   ./colab.sh ruta/a/mi_escena.blend [--motor cycles|eevee] [--muestras 64] [--subir]
+#   ./colab.sh ruta/a/mi_escena.blend [--playblast] [--motor cycles|eevee] [--muestras 64] [--subir]
 set -euo pipefail
 
 OBJETIVO="${1:-}"
 if [[ -z "$OBJETIVO" ]]; then
-  echo "uso: $0 <carpeta-proyecto | archivo.blend> [--720p] [--muestras N] [--escena N] [--motor cycles|eevee] [--drive-dir RUTA] [--subir | --estado]" >&2
+  echo "uso: $0 <carpeta-proyecto | archivo.blend> [--720p] [--playblast] [--muestras N] [--escena N] [--motor cycles|eevee] [--drive-dir RUTA] [--subir | --estado]" >&2
   exit 1
 fi
 shift
@@ -20,6 +20,7 @@ OBJETIVO_ABS="$(realpath "$OBJETIVO")"
 
 # Parsear flags opcionales
 HD720="0"
+PLAYBLAST="0"
 MUESTRAS=""
 ESCENA_NUM=""
 MOTOR="cycles"
@@ -31,6 +32,7 @@ RCLONE_REMOTE="${RCLONE_REMOTE:-gdrive}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --720p) HD720="1"; shift ;;
+    --playblast) PLAYBLAST="1"; shift ;;
     --muestras) MUESTRAS="${2:?falta valor para --muestras}"; shift 2 ;;
     --escena) ESCENA_NUM="${2:?falta valor para --escena}"; shift 2 ;;
     --motor) MOTOR="${2:?falta valor para --motor}"; shift 2 ;;
@@ -106,6 +108,7 @@ if [[ -d "$OBJETIVO_ABS" && -f "$OBJETIVO_ABS/escena.py" ]]; then
   NOMBRE_BASE="$(basename "$PROYECTO_DIR" | tr '-' '_')"
   mkdir -p "$PROYECTO_DIR/render"
   SUFIJO=""
+  [[ "$PLAYBLAST" == "1" ]] && SUFIJO="${SUFIJO}_playblast"
   [[ "$HD720" == "1" ]] && SUFIJO="${SUFIJO}_720p"
   [[ -n "$ESCENA_NUM" ]] && SUFIJO="${SUFIJO}_escena${ESCENA_NUM}"
   BLEND_SALIDA="$PROYECTO_DIR/render/${NOMBRE_BASE}${SUFIJO}_colab.blend"
@@ -137,6 +140,7 @@ raiz = os.environ['COLAB_RAIZ']
 blend_salida = os.environ['COLAB_BLEND_SALIDA']
 motor_req = os.environ['COLAB_MOTOR'].lower()
 hd720 = os.environ['COLAB_HD720'] == '1'
+playblast = os.environ['COLAB_PLAYBLAST'] == '1'
 muestras_str = os.environ['COLAB_MUESTRAS']
 escena_str = os.environ['COLAB_ESCENA']
 meta_json = os.environ['COLAB_META_JSON']
@@ -167,11 +171,19 @@ if modo == 'escena_py':
     if hasattr(mod, 'escena'):
         import inspect
         sig = inspect.signature(mod.escena)
-        if 'cantidad_pelo' in sig.parameters and hd720:
-            escena_kwargs['cantidad_pelo'] = 36000
-        if 'cantidad_melena' in sig.parameters and hd720:
-            escena_kwargs['cantidad_melena'] = 8000
+        if 'cantidad_pelo' in sig.parameters:
+            if playblast:
+                escena_kwargs['cantidad_pelo'] = 64
+            elif hd720:
+                escena_kwargs['cantidad_pelo'] = 36000
+        if 'cantidad_melena' in sig.parameters:
+            if playblast:
+                escena_kwargs['cantidad_melena'] = 64
+            elif hd720:
+                escena_kwargs['cantidad_melena'] = 8000
         mod.escena(s, **escena_kwargs)
+    if playblast and hasattr(mod, 'activar_playblast'):
+        mod.activar_playblast(s, ancho=640, alto=360, muestras=int(muestras_str) if muestras_str else 2)
     if hasattr(mod, 'ESCENAS'):
         escenas_map = {str(k): list(v) for k, v in mod.ESCENAS.items()}
     if escena_str and hasattr(mod, 'ESCENAS'):
@@ -256,6 +268,7 @@ if [[ "$MODO" == "escena_py" ]]; then
   COLAB_BLEND_SALIDA="$BLEND_SALIDA" \
   COLAB_MOTOR="$MOTOR" \
   COLAB_HD720="$HD720" \
+  COLAB_PLAYBLAST="$PLAYBLAST" \
   COLAB_MUESTRAS="$MUESTRAS" \
   COLAB_ESCENA="$ESCENA_NUM" \
   COLAB_META_JSON="$META_JSON" \
@@ -267,6 +280,7 @@ else
   COLAB_BLEND_SALIDA="$BLEND_SALIDA" \
   COLAB_MOTOR="$MOTOR" \
   COLAB_HD720="$HD720" \
+  COLAB_PLAYBLAST="$PLAYBLAST" \
   COLAB_MUESTRAS="$MUESTRAS" \
   COLAB_ESCENA="$ESCENA_NUM" \
   COLAB_META_JSON="$META_JSON" \
@@ -337,6 +351,7 @@ ESCENA = None  # Ej.: 1, 2, ..., 8 (o None para rango manual/completo)
 FRAME_START = {meta['frame_start']}
 FRAME_END = {meta['frame_end']}
 SAMPLES_OVERRIDE = None  # Ej.: 32 o 64 (None mantiene {meta['samples']} muestras del .blend)
+PLAYBLAST = False        # True -> previsualización ultrarrápida Matcap 640x360 (0 rebotes, sin pelo ni volúmenes)
 COMPILAR_MP4 = True      # Si todos los cuadros del rango existen al terminar, arma el .mp4 en Drive
 FPS = {meta['fps']}
 MOTOR_ESPERADO = '{meta['motor']}'
@@ -400,6 +415,95 @@ escena_env = os.environ.get('COLAB_ESCENA_NUM', '')
 if escena_env in ('3', '6', '8'):
     s.render.use_motion_blur = False
 
+playblast_env = os.environ.get('COLAB_PLAYBLAST', '0') == '1'
+if playblast_env:
+    s.render.resolution_x, s.render.resolution_y = 640, 360
+    s.render.resolution_percentage = 100
+    s.render.use_motion_blur = False
+    s.render.use_compositing = False
+    if hasattr(s, 'compositing_node_group'):
+        s.compositing_node_group = None
+    s.render.use_simplify = True
+    s.render.simplify_subdivision_render = 1
+    s.render.use_stamp = True
+    s.render.use_stamp_frame = True
+    s.render.use_stamp_camera = True
+    s.render.use_stamp_date = False
+    s.render.use_stamp_time = False
+    s.render.use_stamp_render_time = False
+    s.render.use_stamp_filename = False
+    s.render.use_stamp_scene = False
+    s.render.use_stamp_marker = False
+    s.render.use_stamp_memory = False
+    for obj in bpy.data.objects:
+        if obj.type in ('CURVES', 'LIGHT', 'LIGHT_PROBE'):
+            obj.animation_data_clear()
+            obj.hide_render = True
+        elif obj.type == 'CAMERA':
+            obj.data.dof.use_dof = False
+    # Aplicar Matcap Emission ligero (necesario al tener 0 rebotes y luces ocultas)
+    ng = bpy.data.node_groups.new('Colab_Playblast_Matcap', 'ShaderNodeTree')
+    ng.interface.new_socket('Color', in_out='INPUT', socket_type='NodeSocketColor')
+    ng.interface.new_socket('Shader', in_out='OUTPUT', socket_type='NodeSocketShader')
+    n_in = ng.nodes.new('NodeGroupInput')
+    n_out = ng.nodes.new('NodeGroupOutput')
+    geo = ng.nodes.new('ShaderNodeNewGeometry')
+    dot = ng.nodes.new('ShaderNodeVectorMath')
+    dot.operation = 'DOT_PRODUCT'
+    dot.inputs[1].default_value = (0.43, -0.52, 0.74)
+    ng.links.new(geo.outputs['Normal'], dot.inputs[0])
+    m_rng = ng.nodes.new('ShaderNodeMapRange')
+    m_rng.inputs['From Min'].default_value = -1.0
+    m_rng.inputs['From Max'].default_value = 1.0
+    m_rng.inputs['To Min'].default_value = 0.25
+    m_rng.inputs['To Max'].default_value = 1.0
+    ng.links.new(dot.outputs['Value'], m_rng.inputs['Value'])
+    mix = ng.nodes.new('ShaderNodeMix')
+    mix.data_type = 'RGBA'
+    mix.blend_type = 'MULTIPLY'
+    mix.inputs['Factor'].default_value = 1.0
+    ng.links.new(n_in.outputs['Color'], mix.inputs[6])
+    ng.links.new(m_rng.outputs['Result'], mix.inputs[7])
+    em = ng.nodes.new('ShaderNodeEmission')
+    ng.links.new(mix.outputs[2], em.inputs['Color'])
+    ng.links.new(em.outputs['Emission'], n_out.inputs['Shader'])
+    mat_cache = {{}}
+    for obj in bpy.data.objects:
+        if obj.type != 'MESH' or not obj.data or obj.name.startswith('hueco en '):
+            continue
+        rgb = (0.55, 0.56, 0.60)
+        for m in obj.data.materials:
+            if m and m.node_tree:
+                bsdf = m.node_tree.nodes.get('Principled BSDF')
+                if bsdf:
+                    c = bsdf.inputs['Base Color'].default_value
+                    rgb = (round(c[0], 2), round(c[1], 2), round(c[2], 2))
+                    break
+        if rgb not in mat_cache:
+            mp = bpy.data.materials.new(f'ColabPB_{{rgb}}')
+            nt = mp.node_tree
+            nt.nodes.clear()
+            g = nt.nodes.new('ShaderNodeGroup')
+            g.node_tree = ng
+            g.inputs['Color'].default_value = (*rgb, 1.0)
+            out = nt.nodes.new('ShaderNodeOutputMaterial')
+            nt.links.new(g.outputs['Shader'], out.inputs['Surface'])
+            mat_cache[rgb] = mp
+        obj.data.materials.clear()
+        obj.data.materials.append(mat_cache[rgb])
+    if s.render.engine == 'CYCLES':
+        s.cycles.samples = 2
+        s.cycles.use_adaptive_sampling = False
+        s.cycles.use_denoising = False
+        s.cycles.max_bounces = 0
+        s.cycles.diffuse_bounces = 0
+        s.cycles.glossy_bounces = 0
+        s.cycles.transmission_bounces = 0
+        s.cycles.transparent_max_bounces = 0
+        s.cycles.volume_bounces = 0
+        s.cycles.use_light_tree = False
+    print("[Colab Playblast] Modo rápido Matcap 640x360 (0 rebotes, 2 muestras, sin pelo ni volúmenes)")
+
 samples_env = os.environ.get('COLAB_SAMPLES_OVERRIDE', '')
 if samples_env and s.render.engine == 'CYCLES':
     s.cycles.samples = int(samples_env)
@@ -422,24 +526,25 @@ if s.render.engine == 'CYCLES':
 
     if backend_elegido:
         s.cycles.device = 'GPU'
-        s.cycles.use_denoising = True
-        # En Colab T4 (driver 580 + Blender 5.0), denoiser='OPTIX' falla al crear contexto;
-        # OPENIMAGEDENOISE con denoising_use_gpu=True corre en GPU sin errores y preserva mejor el pelo.
-        s.cycles.denoiser = 'OPENIMAGEDENOISE'
-        if hasattr(s.cycles, 'denoising_use_gpu'):
-            s.cycles.denoising_use_gpu = True
-        if hasattr(s.cycles, 'denoising_input_passes'):
-            s.cycles.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
-        if hasattr(s.cycles, 'debug_use_spatial_splits'):
-            s.cycles.debug_use_spatial_splits = False
-        if hasattr(s.cycles, 'use_bvh_embree'):
-            s.cycles.use_bvh_embree = True
-        s.cycles.use_adaptive_sampling = True
-        s.cycles.adaptive_threshold = 0.01 if alta_calidad_gpu else 0.02
+        if not playblast_env:
+            s.cycles.use_denoising = True
+            # En Colab T4/L4 (driver 580 + Blender 5.0), denoiser='OPTIX' falla al crear contexto;
+            # OPENIMAGEDENOISE con denoising_use_gpu=True corre en GPU sin errores y preserva mejor el pelo.
+            s.cycles.denoiser = 'OPENIMAGEDENOISE'
+            if hasattr(s.cycles, 'denoising_use_gpu'):
+                s.cycles.denoising_use_gpu = True
+            if hasattr(s.cycles, 'denoising_input_passes'):
+                s.cycles.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
+            if hasattr(s.cycles, 'debug_use_spatial_splits'):
+                s.cycles.debug_use_spatial_splits = False
+            if hasattr(s.cycles, 'use_bvh_embree'):
+                s.cycles.use_bvh_embree = True
+            s.cycles.use_adaptive_sampling = True
+            s.cycles.adaptive_threshold = 0.01 if alta_calidad_gpu else 0.02
         print(
-            f"[Colab GPU] Cycles activado con {{backend_elegido}}, denoiser={{s.cycles.denoiser}} "
-            f"(gpu={{getattr(s.cycles, 'denoising_use_gpu', None)}}), persistent={{s.render.use_persistent_data}}, "
-            f"samples={{s.cycles.samples}}, adaptive={{s.cycles.adaptive_threshold}}"
+            f"[Colab GPU] Cycles activado con {{backend_elegido}}, playblast={{playblast_env}}, "
+            f"denoiser={{s.cycles.denoiser}} (gpu={{getattr(s.cycles, 'denoising_use_gpu', None)}}), "
+            f"persistent={{s.render.use_persistent_data}}, samples={{s.cycles.samples}}"
         )
     else:
         print("[Colab GPU] ADVERTENCIA: No se detectó GPU CUDA/OPTIX, renderizando en CPU.")
@@ -449,6 +554,7 @@ else:
 
 env = os.environ.copy()
 env['COLAB_ESCENA_NUM'] = '' if ESCENA is None else str(ESCENA)
+env['COLAB_PLAYBLAST'] = '1' if PLAYBLAST else '0'
 env['COLAB_SAMPLES_OVERRIDE'] = '' if SAMPLES_OVERRIDE is None else str(SAMPLES_OVERRIDE)
 
 prefijo_salida = os.path.join(OUTPUT_DIR, 'cuadro_####')

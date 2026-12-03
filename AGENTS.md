@@ -38,15 +38,30 @@ Code como `CLAUDE.md`, que es un enlace simbólico a este archivo. Edita solo `A
    rápida tipo Workbench / Matcap sin sombreado PBR pesado ni pelo), **salvo que el usuario pida
    explícitamente "renderizado completo" o "renderizado final"**.
 
+   **Playblast rápido en Google Colab (para previsualizar cientos/miles de cuadros en minutos):**
+   - **Desde `.blend` liviano:** `./colab.sh proyectos/<video> --playblast --subir` exporta la escena
+     ya en modo playblast (`640×360`, `64` curvas de pelo ocultas, Matcap `Emission`, `0` rebotes,
+     `2` muestras, estampa de cuadro/cámara) y la sube a Drive.
+   - **Al vuelo sobre un `.blend` final ya subido en Drive:** en `render_blender_colab.ipynb` (Celda 3)
+     fija `PLAYBLAST = True`, o en el runner de `google-colab-cli` pasa `COLAB_PLAYBLAST=1`. El script
+     convierte los materiales en memoria a Matcap sobre `Emission` (`640×360`, `max_bounces = 0`,
+     `samples = 2`, sin pelo/luces/volúmenes/DoF, con estampa de cuadro y cámara) y renderiza en
+     GPU T4/L4 en fracciones de segundo por cuadro (~8–15 min para 2.400 cuadros, `< 0,5 u`).
+
    **Dónde renderizar (local, Pop!_OS o Google Colab):** cuando se pida generar un video en
    Blender, se puede elegir entre tres destinos (si el usuario pide renderizado final sin indicar
-   dónde, ofrece o confirma cuál usar):
-   - **Local (esta máquina Linux ARM64):** ideal para `--playblast`, cuadros sueltos (`--cuadro`) y
-     construir/empaquetar `.blend`. Sin GPU ni `libEGL`, Cycles corre en CPU y sin OIDN.
+   dónde, ofrece o confirma cuál usar; el detalle completo de optimizaciones por máquina está en
+   `README.md`):
+   - **Local (esta máquina Linux ARM64, Orange Pi 5 RK3588):** ideal para `--playblast`, cuadros
+     sueltos (`--cuadro`), construir/empaquetar `.blend` y orquestar Colab/Pop!_OS. Sin GPU ni
+     `libEGL`, Cycles corre en CPU y sin OIDN (activar `use_persistent_data = True`, `RIBBONS/1`,
+     `use_animated_seed = True`, `caustics = False`, considerar `taskset -c 4-7` en big.LITTLE y
+     denoiser post-render FFmpeg `removegrain=17,nlmeans=...`).
    - **Máquina Pop!_OS (`ssh pop-os` → `qnelo@100.68.85.86`, repo `/home/qnelo/develop/personal/videos-por-codigo`):**
      estación Linux x86_64 (**AMD Ryzen 9 8945HS**, 16 hilos + **Radeon 780M Phoenix3**) accesible
      sin contraseña por llave pública vía Tailscale; ideal para renderizado final rápido en red local
-     (EEVEE con GPU nativa: ~`7,9 s/cuadro` en 720p).
+     a costo `$0` (EEVEE con GPU nativa: ~`7,94 s/cuadro` en 720p; para Cycles HIP en `gfx1103`
+     usar tarball oficial de Blender en vez de Flatpak + `rocm-hip-runtime` + `HSA_OVERRIDE_GFX_VERSION=11.0.0`).
    - **Google Colab (GPU NVIDIA L4 / T4 + Google Drive persistente):** para renderizado final en
      la nube, tolerante a desconexiones e incremental por fotogramas PNG. En esta placa está
      configurado tanto `rclone` (`gdrive:`) como el CLI oficial **`google-colab-cli`** (`colab --auth=oauth2`,
@@ -55,18 +70,21 @@ Code como `CLAUDE.md`, que es un enlace simbólico a este archivo. Edita solo `A
      - **GPU recomendada en esta cuenta (`kmilo.wtf@gmail.com`):** **`--gpu L4`** (NVIDIA L4,
        24 GB VRAM Ada Lovelace con RT Cores + 12 vCPUs + 52 GB RAM, **`2,73 u/h`**). Es la GPU más
        potente disponible en la cuenta (`H100` rechazada por plan; `G4` y `A100` sin asignación),
-       rinde **`~6,0 s/cuadro`** en 1080p Cycles OPTIX + OIDN GPU (**3× más rápida y 31 % más barata
-       por cuadro** que la `T4` a `1,32 u/h` / `18,0 s/cuadro`). Usa `--gpu T4` solo como respaldo si
-       `L4` no tuviera cupo.
+       rinde **`~6,3 s/cuadro`** en modo rápido y **`~7,1 s/cuadro`** en **Alta Calidad**
+       (`RIBBONS/2`, `adaptive=0.01`, `motion_steps=2` con blur en pelo) en 1080p Cycles OPTIX + OIDN GPU
+       (**2,5–3× más rápida y más barata por cuadro** que la `T4` a `1,32 u/h` / `18,0 s/cuadro`).
+       Usa `--gpu T4` solo como respaldo si `L4` no tuviera cupo.
 
      ```sh
-     ./colab.sh proyectos/mi-video --subir   # genera _colab.blend + .ipynb, sube a Drive y da link 1-clic a Colab
-     ./colab.sh proyectos/mi-video --estado  # consulta cuadros listos y velocidad (s/cuadro) en Drive
+     ./colab.sh proyectos/mi-video --subir               # genera _colab.blend + .ipynb, sube a Drive y da link 1-clic
+     ./colab.sh proyectos/mi-video --playblast --subir   # versión liviana para playblast rápido en Colab
+     ./colab.sh proyectos/mi-video --estado              # consulta cuadros listos y velocidad (s/cuadro) en Drive
      ./colab.sh ruta/a/mi_escena.blend --subir
      ```
 
-     El notebook y el runner detectan la versión exacta de Blender instalada localmente, limpian
-     placeholders vacíos (0 bytes) de cortes previos, activan Cycles GPU (`OPTIX` con respaldo `CUDA`)
+     El notebook y el runner detectan la versión exacta de Blender instalada localmente, adaptan
+     automáticamente el perfil según vCPUs (`>= 8` vCPUs → L4 Alta Calidad; `< 8` → T4 ligero),
+     limpian placeholders vacíos (0 bytes) de cortes previos, activan Cycles GPU (`OPTIX` + OIDN GPU)
      y compilan el `.mp4` al completarse el rango. El procedimiento completo (incluido `google-colab-cli`,
      `rclone` OAuth headless y comparativa de velocidades/costos) está en
      `aprendizajes/las-gatas-y-el-dragon/render-en-google-colab-y-entornos.md`.
