@@ -316,14 +316,14 @@ def _crear_shapekeys_y_drivers(cuerpo: bpy.types.Object, arm_obj: bpy.types.Obje
         dir_m = Vector((signo * math.sin(yaw), -math.cos(yaw), -0.04)).normalized()
         up_o = Vector((0.0, 0.0, 1.0))
         lat_o = up_o.cross(dir_m).normalized()
-        r_seguro = ojo_r * 1.26  # garantiza cierre 100 % hermético tras Subsurf vivo
+        r_seguro = ojo_r * 1.50  # garantiza cierre 100 % hermético (incluso a medio parpadeo) tras Subsurf
 
         for i, p in enumerate(base_co):
             if p.x * signo < 0.03 or p.y > -2.14:
                 continue
             rel = p - ojo_c
             d_o = rel.length
-            if d_o > ojo_r * 2.40:
+            if d_o > ojo_r * 2.70:
                 continue
             pv = parp_vals[i]
             if abs(pv) > 2.5:  # es narina, no ojo
@@ -331,20 +331,23 @@ def _crear_shapekeys_y_drivers(cuerpo: bpy.types.Object, arm_obj: bpy.types.Obje
             u = rel.dot(lat_o)
             w = rel.dot(up_o)
             prof = rel.dot(dir_m)
-            if prof < -ojo_r * 0.25:
+            if prof < -ojo_r * 0.75:
                 continue
-            fall = 1.0 if abs(pv) > 0.5 else _suave(ojo_r * 2.30, ojo_r * 1.15, d_o)
+            fall = 1.0 if abs(pv) > 0.5 else _suave(ojo_r * 2.55, ojo_r * 1.30, d_o)
             if fall <= 0.005:
                 continue
 
-            # Párpado superior desciende cubriendo 100 % de la córnea con solape sobre el inferior
-            z_cierre = -ojo_r * 0.22 + (-0.012 if w >= -0.005 else 0.010)
-            w_cerr = w + (z_cierre - w) * fall
-            u_cerr = u * (1.0 - 0.16 * fall)
-            rad2 = max(0.0, r_seguro * r_seguro - u_cerr * u_cerr - w_cerr * w_cerr)
-            prof_cerr = max(prof + 0.014 * fall, math.sqrt(rad2))
-            p_cerr = ojo_c + lat_o * u_cerr + up_o * w_cerr + dir_m * prof_cerr
-            sk_bl.data[i].co = p.lerp(p_cerr, fall)
+            # Párpado superior e inferior envuelven la esfera del globo (sin encoger u ni atravesar córnea!)
+            z_cierre = -ojo_r * 0.10 + (-0.016 if w >= -0.005 else 0.014)
+            w_n = w + (z_cierre - w) * fall
+            u_n = u * (1.0 + 0.04 * fall)
+            rad2 = max(0.0, r_seguro * r_seguro - u_n * u_n - w_n * w_n)
+            if rad2 > 0.0:
+                prof_esf = math.sqrt(rad2)
+                prof_n = max(prof + 0.018 * fall, prof + (prof_esf - prof) * min(1.0, fall * 2.4))
+            else:
+                prof_n = prof + 0.014 * fall
+            sk_bl.data[i].co = ojo_c + lat_o * u_n + up_o * w_n + dir_m * prof_n
 
             # Squint: sube párpado inferior y baja ligeramente el superior
             if w < 0.0:

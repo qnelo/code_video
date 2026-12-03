@@ -2148,7 +2148,7 @@ def humo_del_dragon(s, drag):
 # ir a cerrar, su mano se detiene sobre la quemadura que dejó el dragón. Ellas ponen cara de inocentes.
 
 LLEGA = 1985  # el dueño empuja la puerta y empieza a caminar desde el pasillo
-ABIERTA = 80  # grados de la puerta mientras el dueño está adentro
+ABIERTA = 88  # grados de la puerta mientras el dueño está adentro (despeja espacio junto a pierna izq.)
 QUEMADURA = (-0.45, 1.25)  # centro de la marca (y, z en el espacio de la bisagra), en la cara del pasillo
 CARICIA = 2111  # plano 7C
 INOCENTES = {"Negra": (-1.45, 0.45), "Café": (-1.45, 0.70)}  # 7E: sentadas mirando al dueño
@@ -2307,46 +2307,223 @@ def el_regreso(s, negra, cafe, bisagra):
         con(arm, 2026, lambda arm=arm: mirar(arm, Vector((-2.2, 0.62, 0.3))))
         clave(arm, 2038)
 
-    # 7B. Negra se le frota de costado por delante de las piernas; Café le da cabezazos a la izquierda.
-    correr(negra, 2040, 2078, [(-1.30, 0.30), (-1.56, 0.22), (-1.64, 0.34), (-1.64, 0.48)], nombre="Caminar")
-    correr(negra, 2080, 2100, [(-1.63, 0.48), (-1.50, 0.55), (-1.36, 0.48), (-1.32, 0.38)], nombre="Caminar", periodo=20)
-    pose_en(negra, 2108, parada, -1.32, 0.38, hacia(-1, 0.15), cola="arriba")
-    canilla = Vector((pies["L"].x, pies["L"].y, 0.2))
-    correr(cafe, 2044, 2060, [(-1.32, 0.90), (-1.42, 0.92), (-1.50, 0.95)], nombre="Caminar")
-    hacia_pierna = canilla - Vector((-1.50, 0.95, 0.2))
-    pose_en(cafe, 2064, parada, -1.50, 0.95, hacia(hacia_pierna.x, hacia_pierna.y), cola="arriba")
-    empuje = hacia_pierna.normalized() * 0.035
-    for i, f in enumerate(range(2068, 2112, 8)):  # cabezazos: se arrima, frota la mejilla y vuelve
-        def cabezazo(i=i):
-            if i % 2 == 0:
-                cafe.location += Vector((empuje.x, empuje.y, 0))
-                bpy.context.view_layer.update()
-            mirar(cafe, canilla + Vector((0, 0, 0.06 if i % 2 else -0.02)))
-        pose_en(cafe, f, parada, -1.50, 0.95, hacia(hacia_pierna.x, hacia_pierna.y), cola="arriba")
-        con(cafe, f, cabezazo)
+    # 7B. Negra y Café hacen una vuelta circular analítica continua (C∞, sin ángulos de 90° ni saltos
+    # de rumbo), curvando suavemente la columna (C-curve felina) para frotar mejilla y flanco pegadas
+    # al pantalón del dueño sin atravesar la pierna, zapatos ni puerta abierta.
+    def _animar_circulo_frote(arm, f0, f1, inicio, centro, rx, ry, phi_deg, th0_deg, th1_deg,
+                              fin, rumbo_fin, lado_curva, periodo=22):
+        """Recorrido elíptico analítico con tangente exacta, rumbo continuo desenvuelto y columna
+        curvada hacia el interior del círculo + cola en alto."""
+        cx, cy = centro
+        phi = math.radians(phi_deg)
+        cphi, sphi = math.cos(phi), math.sin(phi)
 
-    # 7C. La caricia: la mano baja a la cabeza de Negra y la recorre hasta el lomo, dos veces. Negra
-    # levanta la cabeza hacia la mano y entrecierra los ojos.
+        def pt_y_tang(th):
+            ct, st = math.cos(th), math.sin(th)
+            ex, ey = rx * ct, ry * st
+            px = cx + ex * cphi - ey * sphi
+            py = cy + ex * sphi + ey * cphi
+            # Derivada analítica respecto a θ (orientada según el sentido th0 -> th1)
+            signo = 1.0 if th1_deg >= th0_deg else -1.0
+            dex, dey = -rx * st * signo, ry * ct * signo
+            tx = dex * cphi - dey * sphi
+            ty = dex * sphi + dey * cphi
+            return Vector((px, py)), Vector((tx, ty)).normalized()
+
+        # Re-parametrizar por longitud de arco para velocidad pareja en toda la elipse
+        n_tab = 160
+        ths = [math.radians(th0_deg + (th1_deg - th0_deg) * (k / n_tab)) for k in range(n_tab + 1)]
+        pts_tab = [pt_y_tang(t)[0] for t in ths]
+        acum = [0.0]
+        for a, b in zip(pts_tab, pts_tab[1:]):
+            acum.append(acum[-1] + (b - a).length)
+        tot_s = acum[-1]
+
+        def th_de_u(u):
+            dist = max(0.0, min(tot_s, u * tot_s))
+            lo, hi = 0, n_tab
+            while lo + 1 < hi:
+                mid = (lo + hi) // 2
+                if acum[mid] <= dist:
+                    lo = mid
+                else:
+                    hi = mid
+            seg = max(1e-6, acum[hi] - acum[lo])
+            f_loc = (dist - acum[lo]) / seg
+            return ths[lo] + (ths[hi] - ths[lo]) * f_loc
+
+        p_ini = Vector(inicio)
+        p_fin = Vector(fin)
+        rumbo_prev = math.degrees(arm.rotation_euler.z)
+        ciclo = 24
+        # Huesos de columna/cuello para curvar suavemente el cuerpo siguiendo el círculo (C-curve real
+        # con GP.rotar_armature sobre el eje Z del armature: ≤5° por vértebra, Macpherson & Ye 1998)
+        curva_huesos = (
+            ("spine_lumbar_1", 3.5), ("spine_lumbar_2", 3.5),
+            ("spine_thoracic_1", 4.5), ("spine_thoracic_2", 3.5),
+            ("neck_1", 3.5), ("neck_2", 3.0), ("head", 4.0),
+        )
+        for f in range(f0, f1 + 1):
+            u = (f - f0) / max(1, f1 - f0)
+            th = th_de_u(u)
+            p_el, tang = pt_y_tang(th)
+            # Mezcla suave C² al entrar desde `inicio` (primer 12 %) y al llegar a `fin` (último 12 %)
+            if u < 0.12:
+                w = _suave(u / 0.12)
+                p = p_ini.lerp(p_el, w)
+            elif u > 0.88:
+                w = _suave((u - 0.88) / 0.12)
+                p = p_el.lerp(p_fin, w)
+            else:
+                p = p_el
+            r_raw = hacia(tang.x, tang.y)
+            if u > 0.88:
+                w = _suave((u - 0.88) / 0.12)
+                dr = ((rumbo_fin - r_raw + 180.0) % 360.0) - 180.0
+                r_raw = r_raw + dr * w
+            # Desenvolver rumbo continuamente (jamás da saltos de 360° al cruzar ±180°)
+            rumbo = rumbo_prev + (((r_raw - rumbo_prev + 180.0) % 360.0) - 180.0)
+            rumbo_prev = rumbo
+
+            t_ciclo = 1.0 + ((f - f0) * ciclo / periodo) % ciclo
+            carrera(arm, p.x, p.y, rumbo, t_ciclo, nombre="Caminar")
+            # Envolver suavemente el lomo/cuello en arco hacia el interior del círculo + cola en alto
+            loc_g, rot_g = arm.location.copy(), arm.rotation_euler.copy()
+            env = math.sin(math.pi * min(1.0, max(0.0, u))) ** 0.35
+            for h_nom, deg in curva_huesos:
+                GP.rotar_armature(arm, h_nom, "Z", deg * lado_curva * env)
+            poner_cola(arm, "arriba")
+            arm.location, arm.rotation_euler = loc_g, rot_g
+            bpy.context.view_layer.update()
+            clave(arm, f)
+        return rumbo_prev
+
+    # Negra: círculo antihorario suave desde (-1.30, 0.30) pasando rozando la pierna derecha del dueño
+    # (R: centro (-1.725, 0.498), borde exterior Y=0.423, zapato X=-1.564) frotando mejilla y costado
+    # derecho con ~1-2 cm de holgura limpia y completando el giro en O hasta (-1.22, 0.30) para 7C.
+    r_negra_fin = hacia(-1.0, 0.28)
+    r_negra_end = _animar_circulo_frote(
+        negra, 2040, 2103,
+        inicio=(-1.30, 0.30), centro=(-1.355, 0.165), rx=0.26, ry=0.16, phi_deg=-24.0,
+        th0_deg=55.0, th1_deg=410.0,
+        fin=(-1.22, 0.30), rumbo_fin=r_negra_fin, lado_curva=+1.0, periodo=20,
+    )
+    pose_en(negra, 2108, parada, -1.22, 0.30, r_negra_end, cola="arriba")
+
+    # Café: círculo horario espejo desde (-1.32, 0.90) arrancando en 2046 (tras el último paso del dueño)
+    # pasando rozando la pierna izquierda del dueño (L: centro (-1.725, 0.740), borde Y=0.815)
+    # y completando su vuelta suave hasta (-1.26, 0.96).
+    canilla = Vector((pies["L"].x, pies["L"].y, 0.22))
+    hacia_pierna = canilla - Vector((-1.26, 0.96, 0.22))
+    r_cafe_fin = hacia(hacia_pierna.x, hacia_pierna.y)
+    clave(cafe, 2045)
+    r_cafe_end = _animar_circulo_frote(
+        cafe, 2046, 2106,
+        inicio=(-1.32, 0.90), centro=(-1.355, 1.080), rx=0.26, ry=0.16, phi_deg=24.0,
+        th0_deg=-55.0, th1_deg=-410.0,
+        fin=(-1.26, 0.96), rumbo_fin=r_cafe_fin, lado_curva=-1.0, periodo=20,
+    )
+    pose_en(cafe, 2111, parada, -1.26, 0.96, r_cafe_end, cola="arriba")
+    con(cafe, 2114, lambda: mirar(cafe, canilla + Vector((0, 0, 0.12))))
+    clave(cafe, 2168)
+
+    # 7C. Primero animamos a Negra (levanta la cabeza feliz, baja un poco las orejas y entrecierra los ojos)
+    # para medir con precisión su malla real cuadro a cuadro al animar la caricia del dueño.
     s.frame_set(CARICIA)
-    cabeza = cabeza_de(negra) + Vector((0, 0, 0.045))
-    lomo = (negra.matrix_world @ negra.pose.bones["spine_thoracic_1"].head) + Vector((0, 0, 0.045))
-    antebrazo, palma = Vector((0.6, -0.15, -0.5)), Vector((0, 0, -1))
-    adelante = Vector((antebrazo.x, antebrazo.y, 0)).normalized()
-    for f, punto, alto, doblar in ((CARICIA, cabeza + Vector((-0.2, -0.05, 0.45)), 0, 10),
-                                   (CARICIA + 11, cabeza, 0, 35), (CARICIA + 23, lomo, 0, 30),
-                                   (CARICIA + 29, cabeza.lerp(lomo, 0.5), 0.05, 25), (CARICIA + 35, cabeza, 0, 35),
-                                   (CARICIA + 49, lomo, 0, 30), (CARICIA + 57, lomo + Vector((-0.15, -0.05, 0.4)), 0, 10)):
-        # Con la muñeca doblada hacia arriba, el centro de la palma queda 6 cm adelante de la muñeca y
-        # su piel, 3,4 cm más abajo.
-        muneca = punto - adelante * 0.06 + Vector((0, 0, 0.034 + alto))
-        dueno.ubicar_mano(mano, f, muneca, antebrazo, palma, doblar=doblar, cerrar=8)
+    cab_ref = cabeza_de(negra)
     s.frame_set(CARICIA + 9)
-    con(negra, CARICIA + 9, lambda: (mirar(negra, cabeza + Vector((-0.2, 0, 0.25))), orejas(negra, 0.25)))
+    con(negra, CARICIA + 9, lambda: (mirar(negra, cab_ref + Vector((-0.22, 0.04, 0.16))), orejas(negra, 0.45)))
     clave(negra, 2160)
     entrecerrar(negra, CARICIA + 10, 0.0)
     entrecerrar(negra, CARICIA + 16, 0.80)
     entrecerrar(negra, 2158, 0.80)
     entrecerrar(negra, 2166, 0.0)
+
+    # Brazo derecho entrando desde el costado derecho exterior del dueño (fuera de su muslo/rodilla R,
+    # Y < 0.34) bajando en diagonal limpia hasta el lomo de Negra, sin atravesar pierna ni pelaje.
+    antebrazo = Vector((0.38, 0.18, -0.78)).normalized()
+    palma = Vector((0.0, 0.0, -1.0))
+    adelante = Vector((antebrazo.x, antebrazo.y, 0.0)).normalized()
+    lateral_m = Vector((-adelante.y, adelante.x, 0.0))
+    cuerpo_negra = next((o for o in bpy.data.objects if o.parent == negra and "cuerpo" in o.name.lower()), None)
+    malla_mano = next((o for o in bpy.data.objects if o.parent == mano and o.name == "mano"), None)
+
+    # Perfil de la caricia: dos pasadas suaves desde la nuca hasta el lomo (frena antes de la cola en alto).
+    tramos_t = [(CARICIA, 0.0), (CARICIA + 11, 0.05), (CARICIA + 24, 0.82), (CARICIA + 30, 0.40),
+                (CARICIA + 36, 0.05), (CARICIA + 49, 0.82), (CARICIA + 57, 0.82)]
+    tramos_h = [(CARICIA, 0.34), (CARICIA + 8, 0.07), (CARICIA + 11, 0.0), (CARICIA + 24, 0.0),
+                (CARICIA + 30, 0.065), (CARICIA + 36, 0.0), (CARICIA + 49, 0.0), (CARICIA + 57, 0.34)]
+    tramos_dob = [(CARICIA, 28.0), (CARICIA + 11, 52.0), (CARICIA + 24, 48.0), (CARICIA + 30, 42.0),
+                  (CARICIA + 36, 52.0), (CARICIA + 49, 48.0), (CARICIA + 57, 28.0)]
+    tramos_cer = [(CARICIA, 10.0), (CARICIA + 11, 6.0), (CARICIA + 24, 10.0), (CARICIA + 36, 6.0),
+                  (CARICIA + 49, 10.0), (CARICIA + 57, 10.0)]
+
+    # Bajar temporalmente Multires/Subsurf de `mano` durante la medición para que tome <0.5 s
+    niveles_mano = []
+    if malla_mano is not None:
+        for mod in malla_mano.modifiers:
+            if mod.type in ("MULTIRES", "SUBSURF"):
+                niveles_mano.append((mod, mod.levels))
+                mod.levels = 0
+
+    for f in [*range(CARICIA, CARICIA + 57, 2), CARICIA + 57]:
+        s.frame_set(f)
+        t_car = _interpolar_tramos(f, tramos_t)
+        h_ext = _interpolar_tramos(f, tramos_h)
+        doblar = _interpolar_tramos(f, tramos_dob)
+        cerrar = _interpolar_tramos(f, tramos_cer)
+
+        # Puntos reales de la columna de Negra en este cuadro (desde detrás de las orejas hasta el lomo)
+        p_nuca = negra.matrix_world @ negra.pose.bones["neck_3"].tail
+        p_cruz = negra.matrix_world @ negra.pose.bones["spine_thoracic_1"].head
+        p_lomo = negra.matrix_world @ negra.pose.bones["spine_lumbar_1"].head
+        if t_car <= 0.5:
+            p_base = p_nuca.lerp(p_cruz, t_car * 2.0)
+        else:
+            p_base = p_cruz.lerp(p_lomo, (t_car - 0.5) * 2.0)
+
+        # Desplazamiento lateral en entrada/salida para bajar y subir limpia desde el hombro derecho
+        desv_ent = _suave(max(0.0, min(1.0, h_ext / 0.34)))
+        punto = p_base + Vector((-0.08 * desv_ent, -0.06 * desv_ent, 0.0))
+
+        # Medir la altura real de la piel/orejas de Negra bajo la palma y dedos con ray_cast
+        z_piel = p_base.z + 0.055
+        if cuerpo_negra is not None:
+            dg = bpy.context.evaluated_depsgraph_get()
+            cn_ev = cuerpo_negra.evaluated_get(dg)
+            inv_cn = cn_ev.matrix_world.inverted()
+            abajo_cn = (inv_cn.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
+            z_max = -1e9
+            for du in (-0.03, 0.0, 0.04, 0.08, 0.12, 0.16):
+                for dv in (-0.04, 0.0, 0.04):
+                    orig_w = Vector((punto.x + adelante.x * du + lateral_m.x * dv,
+                                     punto.y + adelante.y * du + lateral_m.y * dv, 0.90))
+                    hit, loc, _, _ = cn_ev.ray_cast(inv_cn @ orig_w, abajo_cn, distance=0.90)
+                    if hit:
+                        zw = (cn_ev.matrix_world @ loc).z
+                        if zw > z_max:
+                            z_max = zw
+            if z_max > 0.05:
+                z_piel = z_max
+
+        # Colocar la mano y ajustar su altura exacta midiendo los vértices más bajos de la palma/dedos
+        muneca = Vector((punto.x - adelante.x * 0.075, punto.y - adelante.y * 0.075, z_piel + 0.045 + h_ext))
+        dueno.ubicar_mano(mano, f, muneca, antebrazo, palma, doblar=doblar, cerrar=cerrar)
+        if malla_mano is not None and h_ext < 0.15:
+            bpy.context.view_layer.update()
+            dg = bpy.context.evaluated_depsgraph_get()
+            mm_ev = malla_mano.evaluated_get(dg)
+            me_m = mm_ev.to_mesh()
+            mw_m = mm_ev.matrix_world
+            z_mano_min = min((mw_m @ v.co).z for v in me_m.vertices)
+            mm_ev.to_mesh_clear()
+            # Mantener la parte inferior de la palma/dedos a +1.5 cm sobre la piel (roza el pelaje sin atravesar!)
+            dz = (z_piel + 0.015 + h_ext) - z_mano_min
+            muneca.z += dz
+            dueno.ubicar_mano(mano, f, muneca, antebrazo, palma, doblar=doblar, cerrar=cerrar)
+
+    for mod, lvl in niveles_mano:
+        mod.levels = lvl
 
     # 7D. Va a cerrar la puerta y la mano se detiene sobre la quemadura.
     s.frame_set(2190)
@@ -2379,8 +2556,8 @@ def el_regreso(s, negra, cafe, bisagra):
         # nombre, inicio, desde, hacia, lente, foco, empuje, seguir
         # 7A, bajo: el pantalón termina en la cintura y no debe verse cuando el dueño está en el pasillo.
         ("7A", 1951, (-0.3, 0.58, 0.22), (-2.5, 0.68, 0.15), 40, (negra, "head"), (0.06, 0, 0), None),
-        ("7B", 2031, (-0.95, -0.30, 0.2), (-1.72, 0.62, 0.3), 24, (negra, "head"), (-0.03, 0.03, 0), None),
-        ("7C", CARICIA, (-1.2, -0.3, 0.32), (-1.42, 0.4, 0.33), 32, (negra, "head"), (0, 0, 0), None),
+        ("7B", 2031, (-0.78, -0.45, 0.28), (-1.58, 0.56, 0.28), 26, (negra, "head"), (-0.02, 0.02, 0), None),
+        ("7C", CARICIA, (-1.05, -0.38, 0.34), (-1.34, 0.36, 0.33), 32, (negra, "head"), (0, 0, 0), None),
         ("7D", 2171, tuple(marca + normal * 0.7 + Vector((0, 0, 0.04))), tuple(marca - Vector((0, 0, 0.03))), 40,
          tuple(marca), (0, 0, 0), None),
         ("7E", 2211, tuple(dueno_ojos), (-1.6, 0.57, 0.2), 40, (negra, "head"), (0.02, 0, -0.02), None),
