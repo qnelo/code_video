@@ -374,23 +374,27 @@ s.render.use_placeholder = True
 # 1. Persistent Data en VRAM: evita re-sincronizar mallas estáticas, texturas y BVH cada cuadro
 s.render.use_persistent_data = True
 
-# 2. Curvas/Pelo optimizados para OptiX (Rounded Ribbons + 1 subdivisión)
+# Perfil adaptativo según hardware del runtime: L4/A100 (>=8 vCPUs) usa Alta Calidad; T4 (2 vCPUs) ahorra CPU
+alta_calidad_gpu = (os.cpu_count() or 2) >= 8
+
+# 2. Curvas/Pelo optimizados para OptiX (Rounded Ribbons; subdiv=2 en L4, subdiv=1 en T4)
+subdiv_pelo = 2 if alta_calidad_gpu else 1
 if hasattr(s.render, 'hair_type'):
     s.render.hair_type = 'STRAND'
 if hasattr(s.render, 'hair_subdiv'):
-    s.render.hair_subdiv = 1
+    s.render.hair_subdiv = subdiv_pelo
 if hasattr(s, 'cycles_curves'):
     s.cycles_curves.shape = 'RIBBONS'
-    s.cycles_curves.subdivisions = 1
+    s.cycles_curves.subdivisions = subdiv_pelo
 
-# 3. Motion Blur optimizado en objetos (1 paso en MESH; desactivado en CURVES de pelo)
+# 3. Motion Blur optimizado por hardware (steps=2 con pelo blur en L4; steps=1 y sin blur en pelo en T4)
 for obj in bpy.data.objects:
     if obj.type == 'CURVES':
-        obj.cycles.use_motion_blur = False
-        obj.cycles.use_deform_motion = False
-        obj.cycles.motion_steps = 1
+        obj.cycles.use_motion_blur = alta_calidad_gpu
+        obj.cycles.use_deform_motion = alta_calidad_gpu
+        obj.cycles.motion_steps = 2 if alta_calidad_gpu else 1
     elif obj.type == 'MESH':
-        obj.cycles.motion_steps = 1
+        obj.cycles.motion_steps = 2 if alta_calidad_gpu else 1
 
 escena_env = os.environ.get('COLAB_ESCENA_NUM', '')
 if escena_env in ('3', '6', '8'):
@@ -431,7 +435,7 @@ if s.render.engine == 'CYCLES':
         if hasattr(s.cycles, 'use_bvh_embree'):
             s.cycles.use_bvh_embree = True
         s.cycles.use_adaptive_sampling = True
-        s.cycles.adaptive_threshold = 0.02
+        s.cycles.adaptive_threshold = 0.01 if alta_calidad_gpu else 0.02
         print(
             f"[Colab GPU] Cycles activado con {{backend_elegido}}, denoiser={{s.cycles.denoiser}} "
             f"(gpu={{getattr(s.cycles, 'denoising_use_gpu', None)}}), persistent={{s.render.use_persistent_data}}, "

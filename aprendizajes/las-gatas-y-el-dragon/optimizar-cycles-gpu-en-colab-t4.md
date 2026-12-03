@@ -69,5 +69,23 @@ s.cycles.adaptive_threshold = 0.02
 
 > **Nota para máquinas con OptiX Denoiser funcional (fuera de Colab):** en una estación NVIDIA con
 > librería OptiX completa donde `denoiser = 'OPTIX'` inicialice sin error, puede usarse `OPTIX`
-> (< 0,5 s en Tensor Cores); en Colab T4 + Blender 5.0.1 usa siempre `OPENIMAGEDENOISE` con
+> (< 0,5 s en Tensor Cores); en Colab T4/L4 + Blender 5.0.1 usa siempre `OPENIMAGEDENOISE` con
 > `denoising_use_gpu = True`.
+
+## Ajuste fino para NVIDIA L4 (24 GB VRAM Ada Lovelace + 12 vCPUs + 52 GB RAM)
+
+Al pasar de **T4 (2 vCPUs)** a **L4 (12 vCPUs + RT Cores de 3.ª gen)**, el cuello de botella de CPU
+desaparece y conviene subir la calidad visual (curvas más suaves, *motion blur* real en pelo y
+umbral de ruido más estricto) con un costo marginal de solo **+1,3 s/cuadro**:
+
+| Perfil en Colab (1080p, 32 muestras, 48k pelo) | Ajustes clave | Velocidad medida | Costo/h | Costo Escena 1 (420 f) |
+|---|---|---|---|---|
+| **T4 sin optimizar** (2 vCPUs) | OIDN en CPU, sin Persistent Data | `63,14 s/f` (`57 f/h`) | `1,32 u/h` | `~9,50 u` |
+| **T4 optimizada** (2 vCPUs) | OIDN GPU, Persistent, `RIBBONS/1`, `adaptive=0.02`, `motion_steps=1`, pelo blur OFF | `18,01 s/f` (`200 f/h`) | `1,32 u/h` | `~2,77 u` (`0,0066 u/f`) |
+| **L4 Rápido** (12 vCPUs) | Mismos ajustes que T4 optimizada | **`6,30 s/f`** (`571 f/h`) | `2,73 u/h` | **`~2,01 u`** (`0,0048 u/f`) |
+| **L4 Alta Calidad** (12 vCPUs) | OIDN GPU, Persistent, `RIBBONS/2`, `hair_subdiv=2`, `adaptive=0.01`, `motion_steps=2` (pelo blur ON) | **`7,62 s/f`** (`473 f/h`) | `2,73 u/h` | **`~2,43 u`** (`0,0058 u/f`) |
+
+**Regla automática aplicada en `colab.sh`:** si el runtime tiene `os.cpu_count() >= 8` (L4 / A100),
+activa automáticamente el perfil **Alta Calidad** (`subdivisions=2`, `adaptive_threshold=0.01`,
+`motion_steps=2`, *motion blur* en pelo activado); si tiene `< 8` vCPUs (T4), activa el perfil
+ligero de CPU (`subdivisions=1`, `adaptive_threshold=0.02`, `motion_steps=1`, pelo blur desactivado).
