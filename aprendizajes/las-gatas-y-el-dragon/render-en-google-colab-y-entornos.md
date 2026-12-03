@@ -70,6 +70,6 @@ Si la sesión se corta, basta volver a ejecutar las celdas para reanudar sin rep
 ```
 Consulta `gdrive:BlenderColab/<proyecto>/frames/`, cuenta cuadros válidos vs placeholders vacíos y
 calcula `s/cuadro` medio, reciente y `cuadros/h` para comparar con:
-- **Orange Pi (local ARM64, Cycles CPU 720p, 24 muestras):** ~109,6 s/cuadro (escena 1) a ~151,8 s/cuadro (escena 2).
-- **Máquina Pop!_OS (Tailscale `100.68.85.86`):** estación Linux x86_64/GPU en red local.
-- **Google Colab (GPU NVIDIA T4 + OptiX):** render final 1080p en la nube con guardado incremental en Drive.
+- **Orange Pi 5 (local ARM64, Cycles CPU 720p, 24 muestras, sin denoiser):** ~`109,6 s/cuadro` (escena 1, ~12,8 h) a ~`151,8 s/cuadro` (escena 2).
+- **Máquina Pop!_OS (`ssh pop-os` → `qnelo@100.68.85.86`, repo `/home/qnelo/develop/personal/videos-por-codigo`, Ryzen 9 8945HS 16 hilos + Radeon 780M, EEVEE 720p):** ~`7,93 s/cuadro` (~`453,7 cuadros/h`, ~56 min para toda la escena 1).
+- **Google Colab (GPU NVIDIA T4 15 GB + 2 vCPUs, Cycles OPTIX 1080p, 32 muestras, 48k pelo + OIDN + motion blur):** ~`63,1 s/cuadro` (~`57,0 cuadros/h`, ~7,2 h para escena 1; el ray tracing en T4 tarda solo ~16 s/cuadro y el resto es sincronización de pelo/OIDN en los 2 vCPUs).

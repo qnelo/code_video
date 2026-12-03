@@ -43,8 +43,10 @@ Code como `CLAUDE.md`, que es un enlace simbólico a este archivo. Edita solo `A
    dónde, ofrece o confirma cuál usar):
    - **Local (esta máquina Linux ARM64):** ideal para `--playblast`, cuadros sueltos (`--cuadro`) y
      construir/empaquetar `.blend`. Sin GPU ni `libEGL`, Cycles corre en CPU y sin OIDN.
-   - **Máquina Pop!_OS:** estación Linux x86_64/GPU para renderizado final rápido en red local
-     (EEVEE o Cycles con GPU y denoiser nativo) usando este mismo repo o el `.blend` empaquetado.
+   - **Máquina Pop!_OS (`ssh pop-os` → `qnelo@100.68.85.86`, repo `/home/qnelo/develop/personal/videos-por-codigo`):**
+     estación Linux x86_64 (**AMD Ryzen 9 8945HS**, 16 hilos + **Radeon 780M Phoenix3**) accesible
+     sin contraseña por llave pública vía Tailscale; ideal para renderizado final rápido en red local
+     (EEVEE con GPU nativa: ~`7,9 s/cuadro` en 720p).
    - **Google Colab (GPU NVIDIA T4 + Google Drive persistente):** para renderizado final gratuito en
      la nube, tolerante a desconexiones e incremental por fotogramas PNG. En esta placa está
      configurado tanto `rclone` (`gdrive:`) como el CLI oficial **`google-colab-cli`** (`colab --auth=oauth2`,
