@@ -360,7 +360,7 @@ for png in glob.glob(os.path.join(OUTPUT_DIR, '*.png')):
 if borrados:
     print(f"Eliminados {{borrados}} archivos placeholder vacíos (0 bytes) de una sesión anterior.")
 
-# 3. Script de arranque en Colab: activa GPU NVIDIA (OPTIX con respaldo CUDA) y denoiser OPTIX
+# 3. Script de arranque en Colab: activa GPU NVIDIA (OPTIX + OIDN en GPU) y optimizaciones para T4
 gpu_boot_py = '/content/activar_gpu_colab.py'
 with open(gpu_boot_py, 'w', encoding='utf-8') as f:
     f.write('''import os, bpy
@@ -370,6 +370,27 @@ s.render.image_settings.media_type = 'IMAGE'
 s.render.image_settings.file_format = 'PNG'
 s.render.use_overwrite = False
 s.render.use_placeholder = True
+
+# 1. Persistent Data en VRAM: evita re-sincronizar mallas estáticas, texturas y BVH cada cuadro
+s.render.use_persistent_data = True
+
+# 2. Curvas/Pelo optimizados para OptiX (Rounded Ribbons + 1 subdivisión)
+if hasattr(s.render, 'hair_type'):
+    s.render.hair_type = 'STRAND'
+if hasattr(s.render, 'hair_subdiv'):
+    s.render.hair_subdiv = 1
+if hasattr(s, 'cycles_curves'):
+    s.cycles_curves.shape = 'RIBBONS'
+    s.cycles_curves.subdivisions = 1
+
+# 3. Motion Blur optimizado en objetos (1 paso en MESH; desactivado en CURVES de pelo)
+for obj in bpy.data.objects:
+    if obj.type == 'CURVES':
+        obj.cycles.use_motion_blur = False
+        obj.cycles.use_deform_motion = False
+        obj.cycles.motion_steps = 1
+    elif obj.type == 'MESH':
+        obj.cycles.motion_steps = 1
 
 escena_env = os.environ.get('COLAB_ESCENA_NUM', '')
 if escena_env in ('3', '6', '8'):
@@ -398,14 +419,24 @@ if s.render.engine == 'CYCLES':
     if backend_elegido:
         s.cycles.device = 'GPU'
         s.cycles.use_denoising = True
-        denoisers = [i.identifier for i in s.cycles.bl_rna.properties['denoiser'].enum_items]
-        if backend_elegido == 'OPTIX' and 'OPTIX' in denoisers:
-            s.cycles.denoiser = 'OPTIX'
-        elif 'OPENIMAGEDENOISE' in denoisers:
-            s.cycles.denoiser = 'OPENIMAGEDENOISE'
+        # En Colab T4 (driver 580 + Blender 5.0), denoiser='OPTIX' falla al crear contexto;
+        # OPENIMAGEDENOISE con denoising_use_gpu=True corre en GPU sin errores y preserva mejor el pelo.
+        s.cycles.denoiser = 'OPENIMAGEDENOISE'
+        if hasattr(s.cycles, 'denoising_use_gpu'):
+            s.cycles.denoising_use_gpu = True
         if hasattr(s.cycles, 'denoising_input_passes'):
             s.cycles.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
-        print(f"[Colab GPU] Cycles activado con {{backend_elegido}}, denoiser={{s.cycles.denoiser}}, samples={{s.cycles.samples}}")
+        if hasattr(s.cycles, 'debug_use_spatial_splits'):
+            s.cycles.debug_use_spatial_splits = False
+        if hasattr(s.cycles, 'use_bvh_embree'):
+            s.cycles.use_bvh_embree = True
+        s.cycles.use_adaptive_sampling = True
+        s.cycles.adaptive_threshold = 0.02
+        print(
+            f"[Colab GPU] Cycles activado con {{backend_elegido}}, denoiser={{s.cycles.denoiser}} "
+            f"(gpu={{getattr(s.cycles, 'denoising_use_gpu', None)}}), persistent={{s.render.use_persistent_data}}, "
+            f"samples={{s.cycles.samples}}, adaptive={{s.cycles.adaptive_threshold}}"
+        )
     else:
         print("[Colab GPU] ADVERTENCIA: No se detectó GPU CUDA/OPTIX, renderizando en CPU.")
 else:

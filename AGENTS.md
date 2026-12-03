@@ -169,11 +169,16 @@ Los aprendizajes de este repo viven aquí; no se copian a otras bases de notas.
   espacial de FFmpeg `removegrain=17,nlmeans=s=9:p=7:r=11` elimina puntos blancos y grano sin borrar
   el pelaje (ver `aprendizajes/las-gatas-y-el-dragon/denoiser-sin-oidn-y-semilla-animada-cycles.md`).
 - En compilaciones ARM64 sin OIDN/OptiX, `scene.cycles.bl_rna.properties['denoiser'].enum_items`
-  está vacío: asignar `scene.cycles.denoiser = 'OPTIX'` localmente falla. Al preparar un `.blend`
-  para Colab/GPU, comprueba `enum_items` localmente y fija el backend + denoiser `OPTIX` en un script
-  de arranque dentro del entorno con GPU. Además, antes de reanudar un render con
-  `use_placeholder = True` y `use_overwrite = False`, borra los `.png` de `0 bytes` dejados por
-  sesiones cortadas (ver `aprendizajes/las-gatas-y-el-dragon/render-en-google-colab-y-entornos.md`).
+  está vacío: asignar `scene.cycles.denoiser = 'OPTIX'` localmente falla. Además, en Blender 5.0.1
+  sobre Google Colab T4 (2 vCPUs, driver 580), `denoiser = 'OPTIX'` falla al crear contexto
+  (`Failed to create OptiX denoiser`) y `denoising_use_gpu` viene en `False` por defecto: usa
+  backend `OPTIX` para trazado + `denoiser = 'OPENIMAGEDENOISE'` con `denoising_use_gpu = True`,
+  `use_persistent_data = True`, `cycles_curves.shape = 'RIBBONS'` (`subdivisions = 1`),
+  `obj.cycles.motion_steps = 1` (y `use_motion_blur = False` en `CURVES`), `debug_use_spatial_splits = False`
+  y `adaptive_threshold = 0.02`. Antes de reanudar con `use_placeholder = True` y
+  `use_overwrite = False`, borra los `.png` de `0 bytes` dejados por sesiones cortadas (ver
+  `aprendizajes/las-gatas-y-el-dragon/optimizar-cycles-gpu-en-colab-t4.md` y
+  `aprendizajes/las-gatas-y-el-dragon/render-en-google-colab-y-entornos.md`).
 - Con `ik_stretch`, los hijos del último hueso de la cadena heredan su escala: ponles
   `bone.inherit_scale = "NONE"`. Además, aísla los pesos de la malla rígida hija (p. ej. cráneo y
   cuencas oculares en `head`) para que no hereden peso del último hueso estirado (`neck_07`), o la
