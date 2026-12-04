@@ -121,6 +121,10 @@ en renderizar con EEVEE en esta máquina. Las plantillas web (`plantilla-canvas`
   `render_blender_colab.ipynb` con la versión exacta de Blender local.
 - `motor-web/`: visor Vite (`visor.html` / `visor.ts`), orquestador Playwright + FFmpeg (`renderizar.ts`),
   preview (`preview.ts`) y validador multimodal (`validar.ts`).
+- `modelos/`: biblioteca de personajes/modelos procedurales propios en Blender 5.x. Para crear
+  modelos orgánicos de alta fidelidad (animales, humanos, criaturas) sigue la plantilla por capas
+  anatómicas en `modelos/METODOLOGIA_MODELADO_ANATOMICO.md` (Esqueleto → Rig → Músculos → Cabeza/FACS
+  → Piel/Skin-Slide → Mecánicas → Superficie, con compuertas visuales por fase).
 - `proyectos/<video>/`: un video. Sus recursos (audio, imágenes, `.blend`) van en la misma carpeta y
   se cargan con rutas relativas (`AQUI` en Blender; `new URL("./archivo", import.meta.url)` en web).
 - `aprendizajes/<video>/`: lo aprendido haciendo ese video, un archivo por aprendizaje. La carpeta se
