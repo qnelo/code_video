@@ -31,9 +31,9 @@ El modelo anterior ([../gato/README.md](../gato/README.md)) se generó con un tu
 | Fase | Nombre | Módulos principales | Estado | Revisión humana |
 |---:|---|---|---|---|
 | **Fase 0** | Especificación biométrica, plantilla genérica y harness | `anatomia.py`, `probar_capas.py`, `PLAN.md`, `README.md` | ✅ Aprobada | ✅ Gate 0 aprobado (2026-12-04) |
-| **Fase 1** | Capa Ósea (Esqueleto 3D) + Rig Biomecánico + 16 Poses | `esqueleto.py`, `rig_esqueleto.py`, `poses_esqueleto.py` | ✅ Lista para Gate 1 | ⏳ Esperando aprobación |
-| **Fase 2** | Capa Muscular (Écorché Vivo) | `musculos.py` | ⬜ Pendiente | ⏳ Pendiente Gate 2 |
-| **Fase 3** | Cabeza, Mandíbula, Ojos y Orejas (CatFACS) | `cabeza.py`, `rig_facial.py` | ⬜ Pendiente | ⏳ Pendiente Gate 3 |
+| **Fase 1** | Capa Ósea (Esqueleto 3D) + Rig Biomecánico + 16 Poses | `esqueleto.py`, `rig_esqueleto.py`, `poses_esqueleto.py` | ✅ Aprobada | ✅ Gate 1 aprobado (2026-12-04) |
+| **Fase 2** | Capa Muscular (Écorché Vivo) | `musculos.py` | ✅ Aprobada | ✅ Gate 2 aprobado (2026-12-05) |
+| **Fase 3** | Cabeza, Mandíbula, Ojos y Orejas (CatFACS) | `cabeza.py`, `rig_facial.py` | 🔄 En curso | ⏳ Pendiente Gate 3 |
 | **Fase 4** | Fascia, Piel Hero y *Skin Sliding* | `piel.py`, `deformacion.py` | ⬜ Pendiente | ⏳ Pendiente Gate 4 |
 | **Fase 5** | Motor de Mecánicas Felinas | `mecanicas.py` | ⬜ Pendiente | ⏳ Pendiente Gate 5 |
 | **Fase 6** | Pelaje (Hair Curves), Vibrisas y Shaders | `pelo.py`, `materiales.py`, `generar_gato.py` | ⬜ Pendiente | ⏳ Pendiente Gate 6 |
@@ -54,12 +54,14 @@ El modelo anterior ([../gato/README.md](../gato/README.md)) se generó con un tu
 - [x] **1A (Esqueleto 3D):** 50 mallas óseas rígidas reales (cráneo con arcos cigomáticos/órbitas/narinas/dientes, mandíbula TMJ con coronoides, 7 cervicales, 13 torácicas + 13 pares de costillas + cartílagos + esternón, 7 lumbares, sacro + pelvis 3D con agujero obturador, 18 caudales, escápulas con espina/acromion + clavícula flotante, radio+ulna con olécranon, tibia+fíbula+rótula, calcáneo y 4 dedos + *dewclaw* por pata).
 - [x] **1B (Rig):** `Rig_Gato_Anatomico` de 80 huesos con `0 Dependency cycle detected`, deriva IK en reposo `< 0,8 mm`, escápula deslizante sobre el tórax, columna de alta flexibilidad (flexión, lateral y torsión helicoidal), IK/FK limpio en 4 patas y orejas con ancla escutiforme aislada.
 - [x] **Validación visual:** Hoja 6-up del esqueleto en reposo (`revisiones/fase_01_esqueleto/fase1_esqueleto_hoja.png`) + **16 poses felinas típicas en 3 ángulos cada una** (8 hojas 3×2 + mosaico 4×4 `revisiones/fase_01_esqueleto/fase1_catalogo_16_poses.png`) + `render/gato_fase1_esqueleto.blend`.
-- [ ] **Aprobación humana de Gate 1.**
+- [x] **Aprobación humana de Gate 1.** (Aprobado 2026-12-04; hojas de revisión archivadas en `revisiones/fase_01_esqueleto/`).
 
 ### Gate 2 · Capa Muscular (Écorché Vivo)
-- [ ] ~24 grupos musculares primarios bilaterales ligados origen→inserción con `Stretch To` (`VOLUME_XZX`) + drivers de contracción/tensión.
-- [ ] **Validación visual:** Hojas de contacto estilo *Écorché* (hueso marfil + músculo rojo + tendón nacarado) en reposo y en 6 poses extremas (sentado, carga de salto, vuelo, acecho, arco erizado, caminata).
-- [ ] **Aprobación humana de Gate 2.**
+- [x] 28 pares de músculos bilaterales (**56 músculos**: 50 origen→inserción con `STRETCH_TO` + `VOLUME_XZX` + `SWING_Y` + 6 láminas continuas de tronco), calibrados contra literatura científica (*Sacks & Roy 1982*, *Burkholder & Nichols 2004*, *Cuff et al. 2016*, *Grand 1977*, *Richmond & Abrahams 1975* / *Selbie et al. 1993*).
+- [x] Morfologías diferenciadas: láminas/abanicos delgados (3–8 mm de espesor: *latissimus dorsi*, *trapezius*, *brachiocephalicus*, *sternocephalicus*, *splenius*, *pectoralis*, *biceps femoris*, *gluteus*, *tensor fasciae latae*, *obliquus externus*, *rectus abdominis*, *temporalis*, *masseter*) + fusiformes esbeltos (*triceps*, *biceps brachii*, extensores/flexores del antebrazo separados, *quadriceps*, *semitendinosus*, *gastrocnemius* + tendón de Aquiles largo, *tibialis cranialis*).
+- [x] Validación física y dinámica: **`0 Dependency cycle detected`** (180 huesos totales), volumen muscular superficial **`790,8 cm³` → `838 g`** (`18,6 %` de `4,5 kg`), preservación de volumen verificada en 5 poses (`0,88×` a `1,14×`).
+- [x] **Validación visual:** Hojas de revisión actualizadas en `revisiones/fase_02_musculos/` (reposo 6-up + mosaico 4×4 de las 16 poses + 6 hojas multi-ángulo de 12 poses clave) + `render/gato_fase2_ecorche.blend`.
+- [x] **Aprobación humana de Gate 2.** (Aprobado 2026-12-05 tras recalibración científica de espesores y afinado del grupo cervical).
 
 ### Gate 3 · Cabeza, Mandíbula, Ojos y Orejas (CatFACS)
 - [ ] Topología facial por loops concéntricos (órbitas + tercer párpado, narinas 3D huecas, *whisker pads* en "W", labios carnosos + cavidad bucal + dientes sobre hueso alveolar + lengua de 3 segmentos).
@@ -94,4 +96,7 @@ El modelo anterior ([../gato/README.md](../gato/README.md)) se generó con un tu
 
 *(Se completará al cerrar cada Gate con el feedback y los ajustes acordados.)*
 
-- **Gate 0 (2026-12-04):** Aprobado por el usuario. Se incorporó al Gate 1 el requisito de replicar 15–16 posturas típicas de gato (acostado, durmiendo enroscado, panza arriba, sentado, sentado con patas estiradas, esfinge/pan, estiramiento delantero, estiramiento vertical, acecho, salto carga/vuelo, arco defensivo, caminata, frotamiento, acicalándose) vistas desde múltiples ángulos mostrando la estructura ósea completa.
+- **Gate 0 (2026-12-04):** Aprobado por el usuario. Se incorporó al Gate 1 el requisito de replicar 15–16 posturas típicas de gato vistas desde múltiples ángulos mostrando la estructura ósea completa.
+- **Gate 1 (2026-12-04):** Aprobado por el usuario. Se incorporó la carpeta versionada `revisiones/fase_XX_.../` para archivar todas las hojas de revisión por fase dentro del repo.
+- **Gate 2 (2026-12-05):** Aprobado por el usuario tras dos iteraciones: (1) recalibración científica de espesores/formas (`lamina` vs `fusiforme`, `871 g`) y (2) afinado del grupo cervical (*sternocephalicus*, *brachiocephalicus*, *trapezius cervical*, *splenius*, `838 g`).
+- **Gate 3:** En curso.

@@ -30,6 +30,7 @@ if RAIZ not in sys.path:
 
 from modelos.gato_anatomico import anatomia as A  # noqa: E402
 from modelos.gato_anatomico import esqueleto as E  # noqa: E402
+from modelos.gato_anatomico import musculos as M  # noqa: E402
 from modelos.gato_anatomico import poses_esqueleto as P  # noqa: E402
 from modelos.gato_anatomico import rig_esqueleto as R  # noqa: E402
 
@@ -126,6 +127,87 @@ def material_matcap(nombre: str, color_rgb: tuple[float, float, float],
     nt.links.new(base_col.outputs["Color"], mix_shade.inputs[0])
     nt.links.new(add_total.outputs["Value"], mix_shade.inputs["Scale"])
     nt.links.new(mix_shade.outputs["Vector"], emi.inputs["Color"])
+    nt.links.new(emi.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def material_musculo_fibras(nombre: str = "Mat_Musculo") -> bpy.types.Material:
+    """Matcap de músculo rojo carmesí con estrías de fibras orientadas a lo largo de UV.V."""
+    mat = bpy.data.materials.new(nombre)
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emi = nt.nodes.new("ShaderNodeEmission")
+    emi.inputs["Strength"].default_value = 1.0
+
+    # Iluminación Matcap idéntica para cohesión visual con huesos
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    luz_dir = Vector((0.42, -0.58, 0.70)).normalized()
+    dot_key = nt.nodes.new("ShaderNodeVectorMath")
+    dot_key.operation = "DOT_PRODUCT"
+    dot_key.inputs[1].default_value = tuple(luz_dir)
+
+    map_key = nt.nodes.new("ShaderNodeMapRange")
+    map_key.inputs["From Min"].default_value = -1.0
+    map_key.inputs["From Max"].default_value = 1.0
+    map_key.inputs["To Min"].default_value = 0.25
+    map_key.inputs["To Max"].default_value = 1.05
+
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.35
+    mul_rim = nt.nodes.new("ShaderNodeMath")
+    mul_rim.operation = "MULTIPLY"
+    mul_rim.inputs[1].default_value = 0.22
+
+    clamp_spec = nt.nodes.new("ShaderNodeMath")
+    clamp_spec.operation = "MAXIMUM"
+    clamp_spec.inputs[1].default_value = 0.0
+    pow_spec = nt.nodes.new("ShaderNodeMath")
+    pow_spec.operation = "POWER"
+    pow_spec.inputs[1].default_value = 10.0
+    mul_spec = nt.nodes.new("ShaderNodeMath")
+    mul_spec.operation = "MULTIPLY"
+    mul_spec.inputs[1].default_value = 0.28
+
+    add_l = nt.nodes.new("ShaderNodeMath")
+    add_l.operation = "ADD"
+    add_tot = nt.nodes.new("ShaderNodeMath")
+    add_tot.operation = "ADD"
+
+    # Estrías longitudinales de fibras musculares usando UV (bandas paralelas a V)
+    uv = nt.nodes.new("ShaderNodeTexCoord")
+    wave = nt.nodes.new("ShaderNodeTexWave")
+    wave.wave_type = "BANDS"
+    wave.bands_direction = "X"
+    wave.inputs["Scale"].default_value = 18.0
+    wave.inputs["Distortion"].default_value = 2.2
+    wave.inputs["Detail"].default_value = 3.0
+
+    mix_col = nt.nodes.new("ShaderNodeMix")
+    mix_col.data_type = "RGBA"
+    mix_col.inputs["A"].default_value = (0.48, 0.10, 0.09, 1.0)  # surco de fibra oscuro
+    mix_col.inputs["B"].default_value = (0.76, 0.22, 0.19, 1.0)  # haz muscular rojo vivo
+
+    scale_sh = nt.nodes.new("ShaderNodeVectorMath")
+    scale_sh.operation = "SCALE"
+
+    nt.links.new(geom.outputs["Normal"], dot_key.inputs[0])
+    nt.links.new(dot_key.outputs["Value"], map_key.inputs["Value"])
+    nt.links.new(dot_key.outputs["Value"], clamp_spec.inputs[0])
+    nt.links.new(clamp_spec.outputs["Value"], pow_spec.inputs[0])
+    nt.links.new(pow_spec.outputs["Value"], mul_spec.inputs[0])
+    nt.links.new(lw.outputs["Facing"], mul_rim.inputs[0])
+    nt.links.new(map_key.outputs["Result"], add_l.inputs[0])
+    nt.links.new(mul_rim.outputs["Value"], add_l.inputs[1])
+    nt.links.new(add_l.outputs["Value"], add_tot.inputs[0])
+    nt.links.new(mul_spec.outputs["Value"], add_tot.inputs[1])
+
+    nt.links.new(uv.outputs["UV"], wave.inputs["Vector"])
+    nt.links.new(wave.outputs["Fac"], mix_col.inputs["Factor"])
+    nt.links.new(mix_col.outputs["Result"], scale_sh.inputs[0])
+    nt.links.new(add_tot.outputs["Value"], scale_sh.inputs["Scale"])
+    nt.links.new(scale_sh.outputs["Vector"], emi.inputs["Color"])
     nt.links.new(emi.outputs["Emission"], out.inputs["Surface"])
     return mat
 
@@ -648,11 +730,190 @@ def ejecutar_fase1(solo: str = "todo", filtro_poses: list[str] | None = None):
             print(f"Mosaico catálogo 16 poses: {mosaico}")
 
 
+def ejecutar_fase2(solo: str = "todo"):
+    print("=" * 72)
+    print("GATE 2 · CAPA MUSCULAR (ÉCORCHÉ VIVO · 24+ GRUPOS BILATERALES)")
+    print("=" * 72)
+    A.validar_anatomia(verbose=False)
+
+    s = limpiar_escena()
+    configurar_playblast(s, ancho=800, alto=450, muestras=4)
+
+    col_entorno = bpy.data.collections.new("00_Entorno")
+    col_rig = bpy.data.collections.new("00_Rig")
+    col_esq = bpy.data.collections.new("01_Esqueleto")
+    col_mus = bpy.data.collections.new("02_Musculos")
+    for c in (col_entorno, col_rig, col_esq, col_mus):
+        s.collection.children.link(c)
+
+    agregar_piso_grilla(col_entorno)
+
+    mats_esq = [
+        material_matcap("Mat_Hueso",     (0.88, 0.84, 0.74), especular=0.30, fresnel=0.22),
+        material_matcap("Mat_Cartilago", (0.62, 0.78, 0.85), especular=0.20, fresnel=0.25),
+        material_matcap("Mat_Diente",    (0.97, 0.96, 0.93), especular=0.45, fresnel=0.18),
+        material_matcap("Mat_Ojo_Ref",   (0.42, 0.82, 0.48), especular=0.35, fresnel=0.25),
+    ]
+    mats_mus = [
+        material_musculo_fibras("Mat_Musculo"),
+        material_matcap("Mat_Tendon", (0.86, 0.83, 0.77), especular=0.38, fresnel=0.28),
+    ]
+
+    por_hueso = E.construir_esqueleto(col_esq, mats_esq)
+    objs_esq = [o for lst in por_hueso.values() for o in lst]
+    arm = R.construir_rig_esqueleto(col_rig, por_hueso)
+    info_mus = M.construir_musculos(col_mus, arm, mats_mus)
+    todos_objs = objs_esq + [info_mus["malla"]]
+
+    print(f"Esqueleto: {len(objs_esq)} mallas · Rig total: {len(arm.data.bones)} huesos")
+    print(f"Músculos: {info_mus['n_musculos_fusiformes']} origen->inserción (STRETCH_TO) + {info_mus['n_bandas_tronco']} bandas de tronco")
+    pct_masa = (info_mus["masa_g"] / (A.MASA_REF_KG * 1000.0)) * 100.0
+    print(f"Volumen muscular modelado: {info_mus['volumen_cm3']:.1f} cm³ -> {info_mus['masa_g']:.0f} g ({pct_masa:.1f} % de {A.MASA_REF_KG:.1f} kg)")
+
+    # Guardar .blend inspeccionable del Écorché completo
+    os.makedirs(RENDER_DIR, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(RENDER_DIR, "gato_fase2_ecorche.blend"))
+
+    # Validación numérica de preservación de volumen en poses activas
+    musculos_clave = ("m_triceps_long.L", "m_quadriceps.L", "m_biceps_femoris.L", "m_gastrocnemius.L", "m_masseter.L")
+    print("\nPreservación dinámica de volumen (escala transversal de vientre muscular):")
+    for nom_p, fn_p in (
+        ("Reposo",           P.pose_01_parado_alerta),
+        ("Sentado clasico",  P.pose_02_sentado_clasico),
+        ("Salto carga",      P.pose_11_salto_carga),
+        ("Salto vuelo",      P.pose_12_salto_vuelo),
+        ("Arco / bufido",    P.pose_13_arco_defensivo),
+    ):
+        fn_p(arm, objs_esq)
+        res = []
+        for hm in musculos_clave:
+            sx = arm.pose.bones[hm].matrix.to_scale().x
+            assert 0.65 <= sx <= 1.60, f"Escala muscular fuera de rango en {nom_p}/{hm}: {sx:.3f}"
+            res.append(f"{hm[2:-2]}={sx:.2f}x")
+        print(f"  {nom_p:16s}: " + ", ".join(res))
+
+    # 1. Hoja de contacto del Écorché en Reposo (6 vistas + close-ups anatómicos)
+    if solo in ("todo", "reposo"):
+        P.reposo(arm)
+        P.asentar_en_piso(arm, objs_esq, 0.002)
+        c_cuerpo = Vector((0.0, 0.03, 0.175))
+        c_hombro = Vector((0.02, -0.165, 0.225))
+        c_muslo = Vector((0.02,  0.135, 0.155))
+        vistas_rep = [
+            ("lado_izq",     c_cuerpo, Vector((1.0,  0.0,  0.0)),  0.90),
+            ("tres_cuartos", c_cuerpo, Vector((0.72,-0.68, 0.32)), 0.86),
+            ("frente",       Vector((0.0, 0.0, 0.195)), Vector((0.0, -1.0, 0.0)), 0.66),
+            ("arriba",       Vector((0.0, 0.04, 0.18)), Vector((0.0,  0.0,  1.0)), 0.96),
+            ("cabeza_hombro",c_hombro, Vector((0.78,-0.62, 0.16)), 0.34),
+            ("muslo_aquiles",c_muslo,  Vector((0.88, 0.42, 0.12)), 0.32),
+        ]
+        etq_rep = [
+            "Ecorche Reposo · Perfil Izquierdo",
+            "Ecorche Reposo · 3/4 Frontal",
+            "Ecorche Reposo · Frente (Pectorales / Cuello)",
+            "Ecorche Reposo · Dorsal (Erector / Escapulas)",
+            "Ecorche · Close-up Cabeza, Cuello y Hombro",
+            "Ecorche · Close-up Muslo, Gluteos y Tendon Aquiles",
+        ]
+        hoja_rep = renderizar_hoja_6up(s, "fase2_ecorche_reposo", vistas_rep, etiquetas=etq_rep)
+        _archivar_revision("fase_02_musculos", hoja_rep)
+        print(f"\nHoja Écorché reposo: {hoja_rep}")
+
+    # 2. Catálogo 4x4 de las 16 poses en modo Écorché + hojas multi-ángulo de 12 poses clave
+    if solo in ("todo", "poses"):
+        cam_data = bpy.data.cameras.new("Cam_Ecorche")
+        cam_data.type = "ORTHO"
+        cam_data.clip_start = 0.005
+        cam_data.clip_end = 10.0
+        cam = bpy.data.objects.new("Cam_Ecorche", cam_data)
+        s.collection.objects.link(cam)
+        s.camera = cam
+
+        pares_detalle = {
+            "02_sentado_clasico", "04_esfinge_pan",
+            "06_durmiendo_enroscado", "07_panza_arriba",
+            "08_estiramiento_delantero", "10_acecho_agazapado",
+            "11_salto_carga", "12_salto_vuelo",
+            "13_arco_defensivo", "14_caminata_paso",
+            "09_estiramiento_vertical", "15_frotamiento_bunting",
+        }
+        rutas_por_id = {}
+        rutas_hero_34 = []
+
+        for pid, titulo, fn_pose, modo_cam3 in P.CATALOGO_16_POSES:
+            fn_pose(arm, objs_esq)
+            mn, mx = _bbox_evaluada(todos_objs)
+            centro = (mn + mx) * 0.5
+            ext = mx - mn
+            esc_lado = max(ext.y * 1.24, ext.z * 2.15, 0.58)
+            esc_34 = max(max(ext.x, ext.y) * 1.28, ext.z * 2.05, 0.58)
+            if modo_cam3 == "cenital":
+                cam3_dir, cam3_etq = Vector((0.10, -0.05, 1.0)), "Cenital"
+                esc_3 = max(ext.x * 2.15, ext.y * 1.32, 0.56)
+            elif modo_cam3 == "frente":
+                cam3_dir, cam3_etq = Vector((0.20, -1.0, 0.18)), "Frente / 3/4"
+                esc_3 = max(ext.x * 1.95, ext.z * 2.10, 0.52)
+            else:
+                cam3_dir, cam3_etq = Vector((-0.74, 0.66, 0.34)), "3/4 Trasero-Der"
+                esc_3 = esc_34
+
+            angulos = [("34", centro, Vector((0.76, -0.66, 0.34)), esc_34, f"Ecorche · {titulo} · 3/4")]
+            if pid in pares_detalle:
+                angulos = [
+                    ("lado", centro, Vector((1.0, 0.0, 0.0)),    esc_lado, f"Ecorche · {titulo} · Perfil"),
+                    ("34",   centro, Vector((0.76, -0.66, 0.34)), esc_34,  f"Ecorche · {titulo} · 3/4"),
+                    ("ang3", centro, cam3_dir,                    esc_3,   f"Ecorche · {titulo} · {cam3_etq}"),
+                ]
+
+            imgs = {}
+            for suf_a, ctr, dvec, esc, etq in angulos:
+                _configurar_estampa(s, etq)
+                d = dvec.normalized()
+                cam.location = ctr + d * 1.8
+                cam.rotation_euler = (ctr - cam.location).to_track_quat("-Z", "Y").to_euler()
+                cam_data.ortho_scale = esc
+                ruta = os.path.join(RENDER_DIR, f"fase2_pose_{pid}_{suf_a}.png")
+                s.render.filepath = ruta
+                bpy.ops.render.render(write_still=True)
+                imgs[suf_a] = ruta
+
+            rutas_por_id[pid] = imgs
+            rutas_hero_34.append(imgs["34"])
+            print(f"  [OK] Ecorche {titulo}")
+
+        s.render.use_stamp = False
+
+        # Mosaico 4x4 con las 16 poses
+        mosaico = os.path.join(RENDER_DIR, "fase2_ecorche_16_poses.png")
+        _componer_grilla(mosaico, rutas_hero_34, cols=4, w=480, h=270)
+        _archivar_revision("fase_02_musculos", mosaico)
+        print(f"Mosaico Écorché 16 poses: {mosaico}")
+
+        # 6 hojas multi-ángulo de las 12 poses biomecánicas clave
+        bloques = [
+            ("A_sentado_esfinge",       "02_sentado_clasico",        "04_esfinge_pan"),
+            ("B_enroscado_panza",       "06_durmiendo_enroscado",    "07_panza_arriba"),
+            ("C_estiramiento_acecho",   "08_estiramiento_delantero", "10_acecho_agazapado"),
+            ("D_salto_carga_vuelo",     "11_salto_carga",            "12_salto_vuelo"),
+            ("E_arco_caminata",         "13_arco_defensivo",         "14_caminata_paso"),
+            ("F_vertical_frotamiento",  "09_estiramiento_vertical",  "15_frotamiento_bunting"),
+        ]
+        for suf_b, id_a, id_b in bloques:
+            imgs_b = [
+                rutas_por_id[id_a]["lado"], rutas_por_id[id_a]["34"], rutas_por_id[id_a]["ang3"],
+                rutas_por_id[id_b]["lado"], rutas_por_id[id_b]["34"], rutas_por_id[id_b]["ang3"],
+            ]
+            hoja_b = os.path.join(RENDER_DIR, f"fase2_ecorche_{suf_b}_hoja.png")
+            _componer_grilla(hoja_b, imgs_b, cols=3, w=640, h=360)
+            _archivar_revision("fase_02_musculos", hoja_b)
+            print(f"Hoja Écorché {suf_b}: {hoja_b}")
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(description="Validación por fases de modelos/gato_anatomico/")
     parser.add_argument("--fase", type=int, default=0, help="Número de fase a validar (0..6)")
-    parser.add_argument("--solo", type=str, default="todo", help="Subconjunto en Fase 1: todo|esqueleto|poses")
+    parser.add_argument("--solo", type=str, default="todo", help="Subconjunto: todo|esqueleto|reposo|poses")
     parser.add_argument("--poses", type=str, default="", help="Prefijos de pose separados por coma (ej: 02,06,12)")
     args = parser.parse_args(argv)
 
@@ -661,6 +922,8 @@ def main():
     elif args.fase == 1:
         filtro = [x.strip() for x in args.poses.split(",") if x.strip()] if args.poses else None
         ejecutar_fase1(solo=args.solo, filtro_poses=filtro)
+    elif args.fase == 2:
+        ejecutar_fase2(solo=args.solo)
     else:
         raise NotImplementedError(f"La fase {args.fase} todavía no está implementada; aprueba primero la fase anterior.")
 
