@@ -64,10 +64,10 @@ El modelo anterior ([../gato/README.md](../gato/README.md)) se generó con un tu
 - [x] **Aprobación humana de Gate 2.** (Aprobado 2026-12-05 tras recalibración científica de espesores y afinado del grupo cervical).
 
 ### Gate 3 · Cabeza, Mandíbula, Ojos y Orejas (CatFACS)
-- [ ] Topología facial por loops concéntricos (órbitas + tercer párpado, narinas 3D huecas, *whisker pads* en "W", labios carnosos + cavidad bucal + dientes sobre hueso alveolar + lengua de 3 segmentos).
-- [ ] Orejas con hélix, concha profunda, bolsa de Henry y ancla escutiforme aislada (`0.0` peso en cráneo).
-- [ ] Controles CatFACS implementados: `EAD101–107` (.L/.R), `AU9/10/25/26/27`, `AD81`, `AU200–202`, `AU47/143/145`, pupila fotoreactiva y mirada binocular.
-- [ ] **Validación visual:** Close-ups 360° + matriz de expresiones y orejas (verificando 0 deformación del cráneo y 0 penetraciones BVH).
+- [x] Topología facial por loops concéntricos (`Cabeza_Piel`, 3 532 caras pre-Subsurf con órbitas profundas de 5 anillos + tercer párpado `Nictitante.L/.R`, trufa SDF nítida + 2 narinas 3D huecas en coma, *whisker pads* en "W", boca cosida con paladar/rugae + 30 dientes + lengua articulada de 3 segmentos y vibrisas mistaciales/superciliares/genales).
+- [x] Orejas independientes (`Oreja_Hero.L/.R`) con hélix, concha profunda, trago, bolsa de Henry y ancla escutiforme aislada (`0,000030 mm` de desplazamiento en la bóveda craneal ante todos los EADs extremos).
+- [x] Controles CatFACS implementados y verificados en vivo (`0 Dependency cycle detected`): `EAD101–107` (.L/.R), `AU9/10/25/26/27`, `AD81`, `AU200–202`, `AU47/143`, `wide_eyes`, tercer párpado, pupila fotoreactiva (`1,60 → 5,37 mm`) y mirada binocular.
+- [x] **Validación visual:** 4 hojas archivadas en `revisiones/fase_03_cabeza_facs/` (360° + close-up trufa/narinas 3D, matriz 7 EADs de orejas, matriz 6 expresiones CatFACS y close-ups de boca abierta) + `render/gato_fase3_cabeza.blend`.
 - [ ] **Aprobación humana de Gate 3.**
 
 ### Gate 4 · Fascia, Piel Hero y *Skin Sliding*
@@ -99,4 +99,4 @@ El modelo anterior ([../gato/README.md](../gato/README.md)) se generó con un tu
 - **Gate 0 (2026-12-04):** Aprobado por el usuario. Se incorporó al Gate 1 el requisito de replicar 15–16 posturas típicas de gato vistas desde múltiples ángulos mostrando la estructura ósea completa.
 - **Gate 1 (2026-12-04):** Aprobado por el usuario. Se incorporó la carpeta versionada `revisiones/fase_XX_.../` para archivar todas las hojas de revisión por fase dentro del repo.
 - **Gate 2 (2026-12-05):** Aprobado por el usuario tras dos iteraciones: (1) recalibración científica de espesores/formas (`lamina` vs `fusiforme`, `871 g`) y (2) afinado del grupo cervical (*sternocephalicus*, *brachiocephalicus*, *trapezius cervical*, *splenius*, `838 g`).
-- **Gate 3:** En curso.
+- **Gate 3:** En revisión humana — iteración 3 completada: movimiento mandibular ajustado a bisagra TMJ pura (`<` en perfil y `"V"` en frente con cuerpo mandibular más fino y mejilla trasera fija al cuello) e incisivos entre colmillos remodelados a forma cuadrada plana manteniendo su largo (hojas archivadas en `revisiones/fase_03_cabeza_facs/`).

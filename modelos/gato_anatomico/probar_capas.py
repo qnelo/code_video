@@ -29,10 +29,12 @@ if RAIZ not in sys.path:
     sys.path.insert(0, RAIZ)
 
 from modelos.gato_anatomico import anatomia as A  # noqa: E402
+from modelos.gato_anatomico import cabeza as C  # noqa: E402
 from modelos.gato_anatomico import esqueleto as E  # noqa: E402
 from modelos.gato_anatomico import musculos as M  # noqa: E402
 from modelos.gato_anatomico import poses_esqueleto as P  # noqa: E402
 from modelos.gato_anatomico import rig_esqueleto as R  # noqa: E402
+from modelos.gato_anatomico import rig_facial as F  # noqa: E402
 
 
 # ================================================================================================
@@ -207,6 +209,286 @@ def material_musculo_fibras(nombre: str = "Mat_Musculo") -> bpy.types.Material:
     nt.links.new(wave.outputs["Fac"], mix_col.inputs["Factor"])
     nt.links.new(mix_col.outputs["Result"], scale_sh.inputs[0])
     nt.links.new(add_tot.outputs["Value"], scale_sh.inputs["Scale"])
+    nt.links.new(scale_sh.outputs["Vector"], emi.inputs["Color"])
+    nt.links.new(emi.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def material_ojo_catfacs(arm_obj: bpy.types.Object, nombre: str = "Mat_Ojo_Hero") -> bpy.types.Material:
+    """Iris felino verde-ámbar con pupila vertical fotoreactiva guiada por `arm['pupil_dilation']`."""
+    mat = bpy.data.materials.new(nombre)
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emi = nt.nodes.new("ShaderNodeEmission")
+    emi.inputs["Strength"].default_value = 1.0
+
+    # Coordenadas locales del globo ocular (-Y es el frente de la pupila, X horizontal, Z vertical)
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["Object"], sep.inputs["Vector"])
+
+    # Radio iris: sqrt(x^2 + z^2) en la mitad frontal (y < 0)
+    r_ojo = A.OJO_L["radius"]
+    mul_x2 = nt.nodes.new("ShaderNodeMath"); mul_x2.operation = "MULTIPLY"
+    mul_z2 = nt.nodes.new("ShaderNodeMath"); mul_z2.operation = "MULTIPLY"
+    nt.links.new(sep.outputs["X"], mul_x2.inputs[0]); nt.links.new(sep.outputs["X"], mul_x2.inputs[1])
+    nt.links.new(sep.outputs["Z"], mul_z2.inputs[0]); nt.links.new(sep.outputs["Z"], mul_z2.inputs[1])
+    add_r2 = nt.nodes.new("ShaderNodeMath"); add_r2.operation = "ADD"
+    nt.links.new(mul_x2.outputs["Value"], add_r2.inputs[0])
+    nt.links.new(mul_z2.outputs["Value"], add_r2.inputs[1])
+    sqrt_r = nt.nodes.new("ShaderNodeMath"); sqrt_r.operation = "SQRT"
+    nt.links.new(add_r2.outputs["Value"], sqrt_r.inputs[0])
+
+    # Pupila elíptica vertical: (x / a)^2 + (z / b)^2 < 1, donde `a` varía con pupil_dilation!
+    val_a = nt.nodes.new("ShaderNodeValue")
+    val_a.outputs[0].default_value = 0.0024
+    # Driver directo sobre el semiancho X de la pupila: rendija 0.9 mm -> redonda 5.6 mm
+    F._driver_expr(arm_obj, val_a.outputs[0], "default_value", {"d": "pupil_dilation"}, "0.0009 + 0.0047 * d")
+
+    val_b = nt.nodes.new("ShaderNodeValue")
+    val_b.outputs[0].default_value = 0.0056
+    F._driver_expr(arm_obj, val_b.outputs[0], "default_value", {"d": "pupil_dilation"}, "0.0052 + 0.0007 * d")
+
+    div_x = nt.nodes.new("ShaderNodeMath"); div_x.operation = "DIVIDE"
+    div_z = nt.nodes.new("ShaderNodeMath"); div_z.operation = "DIVIDE"
+    nt.links.new(sep.outputs["X"], div_x.inputs[0]); nt.links.new(val_a.outputs[0], div_x.inputs[1])
+    nt.links.new(sep.outputs["Z"], div_z.inputs[0]); nt.links.new(val_b.outputs[0], div_z.inputs[1])
+
+    px2 = nt.nodes.new("ShaderNodeMath"); px2.operation = "MULTIPLY"
+    pz2 = nt.nodes.new("ShaderNodeMath"); pz2.operation = "MULTIPLY"
+    nt.links.new(div_x.outputs["Value"], px2.inputs[0]); nt.links.new(div_x.outputs["Value"], px2.inputs[1])
+    nt.links.new(div_z.outputs["Value"], pz2.inputs[0]); nt.links.new(div_z.outputs["Value"], pz2.inputs[1])
+    p_dist = nt.nodes.new("ShaderNodeMath"); p_dist.operation = "ADD"
+    nt.links.new(px2.outputs["Value"], p_dist.inputs[0]); nt.links.new(pz2.outputs["Value"], p_dist.inputs[1])
+
+    # Máscara pupila (0 = pupila negra, 1 = fuera)
+    ramp_pup = nt.nodes.new("ShaderNodeMapRange")
+    ramp_pup.inputs["From Min"].default_value = 0.85
+    ramp_pup.inputs["From Max"].default_value = 1.08
+    nt.links.new(p_dist.outputs["Value"], ramp_pup.inputs["Value"])
+
+    # Máscara limbo iris (0 = iris, 1 = esclerótica blanca)
+    ramp_iris = nt.nodes.new("ShaderNodeMapRange")
+    ramp_iris.inputs["From Min"].default_value = r_ojo * 0.72
+    ramp_iris.inputs["From Max"].default_value = r_ojo * 0.84
+    nt.links.new(sqrt_r.outputs["Value"], ramp_iris.inputs["Value"])
+
+    # Color radial del iris (anillo interno dorado-ámbar -> iris verde esmeralda -> limbo oscuro)
+    ramp_col = nt.nodes.new("ShaderNodeValToRGB")
+    cr = ramp_col.color_ramp
+    cr.elements[0].position = 0.25
+    cr.elements[0].color = (0.76, 0.72, 0.22, 1.0)
+    cr.elements[1].position = 0.78
+    cr.elements[1].color = (0.28, 0.62, 0.24, 1.0)
+    e_lim = cr.elements.new(0.95)
+    e_lim.color = (0.10, 0.22, 0.10, 1.0)
+
+    div_ir = nt.nodes.new("ShaderNodeMapRange")
+    div_ir.inputs["From Min"].default_value = 0.0
+    div_ir.inputs["From Max"].default_value = r_ojo * 0.82
+    nt.links.new(sqrt_r.outputs["Value"], div_ir.inputs["Value"])
+    nt.links.new(div_ir.outputs["Result"], ramp_col.inputs["Fac"])
+
+    # Mezclar pupila negra -> iris -> esclerótica
+    mix_pi = nt.nodes.new("ShaderNodeMix"); mix_pi.data_type = "RGBA"
+    mix_pi.inputs["A"].default_value = (0.015, 0.015, 0.02, 1.0)
+    nt.links.new(ramp_pup.outputs["Result"], mix_pi.inputs["Factor"])
+    nt.links.new(ramp_col.outputs["Color"], mix_pi.inputs["B"])
+
+    mix_escl = nt.nodes.new("ShaderNodeMix"); mix_escl.data_type = "RGBA"
+    mix_escl.inputs["B"].default_value = (0.86, 0.85, 0.80, 1.0)
+    nt.links.new(ramp_iris.outputs["Result"], mix_escl.inputs["Factor"])
+    nt.links.new(mix_pi.outputs["Result"], mix_escl.inputs["A"])
+
+    # Brillo especular corneal realista (highlight blanco que da vida a la mirada!)
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    luz = Vector((0.38, -0.78, 0.50)).normalized()
+    dot_l = nt.nodes.new("ShaderNodeVectorMath"); dot_l.operation = "DOT_PRODUCT"
+    dot_l.inputs[1].default_value = tuple(luz)
+    nt.links.new(geom.outputs["Normal"], dot_l.inputs[0])
+
+    spec_map = nt.nodes.new("ShaderNodeMapRange")
+    spec_map.inputs["From Min"].default_value = 0.94
+    spec_map.inputs["From Max"].default_value = 0.985
+    nt.links.new(dot_l.outputs["Value"], spec_map.inputs["Value"])
+
+    mix_spec = nt.nodes.new("ShaderNodeMix"); mix_spec.data_type = "RGBA"
+    mix_spec.inputs["B"].default_value = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(spec_map.outputs["Result"], mix_spec.inputs["Factor"])
+    nt.links.new(mix_escl.outputs["Result"], mix_spec.inputs["A"])
+
+    nt.links.new(mix_spec.outputs["Result"], emi.inputs["Color"])
+    nt.links.new(emi.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def material_piel_facial_clay(nombre: str = "Mat_Piel_Clay") -> bpy.types.Material:
+    """Clay facial matcap con trufa felina SDF ultra-nítida sobre `UV_Cara` (0 bordes escalonados)."""
+    mat = bpy.data.materials.new(nombre)
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emi = nt.nodes.new("ShaderNodeEmission")
+    emi.inputs["Strength"].default_value = 1.0
+
+    # Iluminación Matcap direccional + fresnel suave
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    luz_dir = Vector((0.42, -0.72, 0.55)).normalized()
+    dot_key = nt.nodes.new("ShaderNodeVectorMath"); dot_key.operation = "DOT_PRODUCT"
+    dot_key.inputs[1].default_value = tuple(luz_dir)
+    nt.links.new(geom.outputs["Normal"], dot_key.inputs[0])
+
+    map_key = nt.nodes.new("ShaderNodeMapRange")
+    map_key.inputs["From Min"].default_value = -1.0
+    map_key.inputs["From Max"].default_value = 1.0
+    map_key.inputs["To Min"].default_value = 0.34
+    map_key.inputs["To Max"].default_value = 1.04
+    nt.links.new(dot_key.outputs["Value"], map_key.inputs["Value"])
+
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.35
+    mul_rim = nt.nodes.new("ShaderNodeMath"); mul_rim.operation = "MULTIPLY"
+    mul_rim.inputs[1].default_value = 0.22
+    nt.links.new(lw.outputs["Facing"], mul_rim.inputs[0])
+
+    clamp_sp = nt.nodes.new("ShaderNodeMath"); clamp_sp.operation = "MAXIMUM"
+    clamp_sp.inputs[1].default_value = 0.0
+    nt.links.new(dot_key.outputs["Value"], clamp_sp.inputs[0])
+    pow_sp = nt.nodes.new("ShaderNodeMath"); pow_sp.operation = "POWER"
+    pow_sp.inputs[1].default_value = 14.0
+    nt.links.new(clamp_sp.outputs["Value"], pow_sp.inputs[0])
+    mul_sp = nt.nodes.new("ShaderNodeMath"); mul_sp.operation = "MULTIPLY"
+    mul_sp.inputs[1].default_value = 0.28
+    nt.links.new(pow_sp.outputs["Value"], mul_sp.inputs[0])
+
+    add_l = nt.nodes.new("ShaderNodeMath"); add_l.operation = "ADD"
+    nt.links.new(map_key.outputs["Result"], add_l.inputs[0])
+    nt.links.new(mul_rim.outputs["Value"], add_l.inputs[1])
+    add_tot = nt.nodes.new("ShaderNodeMath"); add_tot.operation = "ADD"
+    nt.links.new(add_l.outputs["Value"], add_tot.inputs[0])
+    nt.links.new(mul_sp.outputs["Value"], add_tot.inputs[1])
+
+    # Máscara SDF analítica de la trufa felina (triángulo invertido suave) sobre `UV_Cara`
+    uv_node = nt.nodes.new("ShaderNodeUVMap")
+    uv_node.uv_map = "UV_Cara"
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(uv_node.outputs["UV"], sep.inputs["Vector"])
+
+    # du = |u - 0.5|, dv = v - 0.5
+    sub_u = nt.nodes.new("ShaderNodeMath"); sub_u.operation = "SUBTRACT"
+    sub_u.inputs[1].default_value = 0.5
+    nt.links.new(sep.outputs["X"], sub_u.inputs[0])
+    du = nt.nodes.new("ShaderNodeMath"); du.operation = "ABSOLUTE"
+    nt.links.new(sub_u.outputs["Value"], du.inputs[0])
+
+    dv = nt.nodes.new("ShaderNodeMath"); dv.operation = "SUBTRACT"
+    dv.inputs[1].default_value = 0.5
+    nt.links.new(sep.outputs["Y"], dv.inputs[0])
+
+    # Borde superior suavemente arqueado: dv + 0.55 * du^2 < 0.175
+    du2 = nt.nodes.new("ShaderNodeMath"); du2.operation = "MULTIPLY"
+    nt.links.new(du.outputs["Value"], du2.inputs[0]); nt.links.new(du.outputs["Value"], du2.inputs[1])
+    curv_top = nt.nodes.new("ShaderNodeMath"); curv_top.operation = "MULTIPLY_ADD"
+    curv_top.inputs[1].default_value = 0.55
+    nt.links.new(du2.outputs["Value"], curv_top.inputs[0])
+    nt.links.new(dv.outputs["Value"], curv_top.inputs[2])
+    m_top = nt.nodes.new("ShaderNodeMapRange"); m_top.interpolation_type = "SMOOTHSTEP"
+    m_top.inputs["From Min"].default_value = 0.185
+    m_top.inputs["From Max"].default_value = 0.145
+    nt.links.new(curv_top.outputs["Value"], m_top.inputs["Value"])
+
+    # Borde inferior suave: dv > -0.21
+    m_bot = nt.nodes.new("ShaderNodeMapRange"); m_bot.interpolation_type = "SMOOTHSTEP"
+    m_bot.inputs["From Min"].default_value = -0.225
+    m_bot.inputs["From Max"].default_value = -0.185
+    nt.links.new(dv.outputs["Value"], m_bot.inputs["Value"])
+
+    # Costados en V invertida: w(dv) = 0.095 + 0.65 * max(0, dv + 0.21)
+    dv_shift = nt.nodes.new("ShaderNodeMath"); dv_shift.operation = "ADD"
+    dv_shift.inputs[1].default_value = 0.21
+    nt.links.new(dv.outputs["Value"], dv_shift.inputs[0])
+    dv_pos = nt.nodes.new("ShaderNodeMath"); dv_pos.operation = "MAXIMUM"
+    dv_pos.inputs[1].default_value = 0.0
+    nt.links.new(dv_shift.outputs["Value"], dv_pos.inputs[0])
+    w_lat = nt.nodes.new("ShaderNodeMath"); w_lat.operation = "MULTIPLY_ADD"
+    w_lat.inputs[1].default_value = 0.68
+    w_lat.inputs[2].default_value = 0.095
+    nt.links.new(dv_pos.outputs["Value"], w_lat.inputs[0])
+
+    # Distancia lateral al contorno: du - w_lat < 0
+    d_lat = nt.nodes.new("ShaderNodeMath"); d_lat.operation = "SUBTRACT"
+    nt.links.new(du.outputs["Value"], d_lat.inputs[0])
+    nt.links.new(w_lat.outputs["Value"], d_lat.inputs[1])
+    m_lat = nt.nodes.new("ShaderNodeMapRange"); m_lat.interpolation_type = "SMOOTHSTEP"
+    m_lat.inputs["From Min"].default_value = 0.025
+    m_lat.inputs["From Max"].default_value = -0.015
+    nt.links.new(d_lat.outputs["Value"], m_lat.inputs["Value"])
+
+    m_tb = nt.nodes.new("ShaderNodeMath"); m_tb.operation = "MULTIPLY"
+    nt.links.new(m_top.outputs["Result"], m_tb.inputs[0])
+    nt.links.new(m_bot.outputs["Result"], m_tb.inputs[1])
+    m_trufa = nt.nodes.new("ShaderNodeMath"); m_trufa.operation = "MULTIPLY"
+    nt.links.new(m_tb.outputs["Value"], m_trufa.inputs[0])
+    nt.links.new(m_lat.outputs["Result"], m_trufa.inputs[1])
+
+    # Mezclar color piel clay con trufa rosada húmeda
+    mix_col = nt.nodes.new("ShaderNodeMix"); mix_col.data_type = "RGBA"
+    mix_col.inputs["A"].default_value = (0.84, 0.78, 0.72, 1.0)  # Piel clay cálida
+    mix_col.inputs["B"].default_value = (0.76, 0.44, 0.46, 1.0)  # Trufa rosada
+    nt.links.new(m_trufa.outputs["Value"], mix_col.inputs["Factor"])
+
+    scale_sh = nt.nodes.new("ShaderNodeVectorMath"); scale_sh.operation = "SCALE"
+    nt.links.new(mix_col.outputs["Result"], scale_sh.inputs[0])
+    nt.links.new(add_tot.outputs["Value"], scale_sh.inputs["Scale"])
+    nt.links.new(scale_sh.outputs["Vector"], emi.inputs["Color"])
+    nt.links.new(emi.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def material_boca_mucosa(nombre: str = "Mat_Boca_Mucosa") -> bpy.types.Material:
+    """Mucosa bucal con gradiente real de profundidad (`boca_prof`): encía rosada -> paladar -> garganta oscura."""
+    mat = bpy.data.materials.new(nombre)
+    nt = mat.node_tree
+    nt.nodes.clear()
+
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emi = nt.nodes.new("ShaderNodeEmission")
+    emi.inputs["Strength"].default_value = 1.0
+
+    geom = nt.nodes.new("ShaderNodeNewGeometry")
+    luz_dir = Vector((0.35, -0.78, 0.52)).normalized()
+    dot_k = nt.nodes.new("ShaderNodeVectorMath"); dot_k.operation = "DOT_PRODUCT"
+    dot_k.inputs[1].default_value = tuple(luz_dir)
+    nt.links.new(geom.outputs["Normal"], dot_k.inputs[0])
+
+    map_k = nt.nodes.new("ShaderNodeMapRange")
+    map_k.inputs["From Min"].default_value = -1.0
+    map_k.inputs["From Max"].default_value = 1.0
+    map_k.inputs["To Min"].default_value = 0.45
+    map_k.inputs["To Max"].default_value = 1.15
+    nt.links.new(dot_k.outputs["Value"], map_k.inputs["Value"])
+
+    # Leer atributo `boca_prof` (0=borde labial/encía .. 1=garganta profunda en sombra)
+    attr = nt.nodes.new("ShaderNodeAttribute")
+    attr.attribute_name = "boca_prof"
+
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    cr = ramp.color_ramp
+    cr.elements[0].position = 0.08
+    cr.elements[0].color = (0.72, 0.34, 0.38, 1.0)    # encía y vestíbulo labial rosado
+    # Modificar elements[-1] ANTES de insertar intermedios para no dejar un blanco en 1.0!
+    cr.elements[1].position = 0.82
+    cr.elements[1].color = (0.035, 0.008, 0.012, 1.0)  # faringe/garganta profunda oscura real!
+    e1 = cr.elements.new(0.42)
+    e1.color = (0.34, 0.09, 0.11, 1.0)                # paladar duro y piso medio en semisombra
+    nt.links.new(attr.outputs["Fac"], ramp.inputs["Fac"])
+
+    scale_sh = nt.nodes.new("ShaderNodeVectorMath"); scale_sh.operation = "SCALE"
+    nt.links.new(ramp.outputs["Color"], scale_sh.inputs[0])
+    nt.links.new(map_k.outputs["Result"], scale_sh.inputs["Scale"])
     nt.links.new(scale_sh.outputs["Vector"], emi.inputs["Color"])
     nt.links.new(emi.outputs["Emission"], out.inputs["Surface"])
     return mat
@@ -909,11 +1191,160 @@ def ejecutar_fase2(solo: str = "todo"):
             print(f"Hoja Écorché {suf_b}: {hoja_b}")
 
 
+def ejecutar_fase3(solo: str = "todo"):
+    print("=" * 72)
+    print("GATE 3 · CABEZA, MANDÍBULA, OJOS Y OREJAS DE ALTA PRECISIÓN (CatFACS)")
+    print("=" * 72)
+    A.validar_anatomia(verbose=False)
+
+    s = limpiar_escena()
+    configurar_playblast(s, ancho=800, alto=450, muestras=4)
+
+    col_rig = bpy.data.collections.new("00_Rig")
+    col_cab = bpy.data.collections.new("03_Cabeza_Hero")
+    s.collection.children.link(col_rig)
+    s.collection.children.link(col_cab)
+
+    arm = R.construir_rig_esqueleto(col_rig, None)
+    # Registrar propiedades CatFACS ANTES de crear Mat_Ojo_Hero para que los drivers de pupila enlacen al instante!
+    F.registrar_props_catfacs(arm)
+
+    # Paleta clay anatómica nítida para auditar volúmenes faciales, narinas, orejas y boca
+    mats_cab = {
+        "cabeza": [
+            material_piel_facial_clay("Mat_Piel_Clay"),                                             # 0: Piel clay + trufa SDF
+            material_matcap("Mat_Trufa",        (0.76, 0.44, 0.46), especular=0.50, fresnel=0.25),  # 1: Trufa húmeda
+            material_matcap("Mat_Oreja_In",     (0.86, 0.64, 0.62), especular=0.18, fresnel=0.20),  # 2: Concha auricular
+            material_matcap("Mat_Extra",        (0.70, 0.65, 0.60), especular=0.20, fresnel=0.18),  # 3
+            material_boca_mucosa("Mat_Boca_Mucosa"),                                                # 4: Encía/paladar/garganta
+            material_matcap("Mat_Delineado",    (0.14, 0.12, 0.12), especular=0.28, fresnel=0.15),  # 5: Labio palpebral
+            material_matcap("Mat_Narina_Int",   (0.14, 0.06, 0.07), especular=0.08, fresnel=0.04),  # 6: Narinas 3D huecas
+        ],
+        "ojo":        material_ojo_catfacs(arm, "Mat_Ojo_Hero"),
+        "nictitante": material_matcap("Mat_Nictitante", (0.90, 0.74, 0.75), especular=0.35, fresnel=0.22),
+        "diente":     material_matcap("Mat_Diente",     (0.97, 0.96, 0.92), especular=0.45, fresnel=0.18),
+        "lengua":     material_matcap("Mat_Lengua",     (0.84, 0.42, 0.46), especular=0.35, fresnel=0.22),
+        "vibrisa":    material_matcap("Mat_Vibrisa",    (0.95, 0.95, 0.93), especular=0.20, fresnel=0.15),
+    }
+
+    partes = C.construir_cabeza(col_cab, mats_cab)
+    F.conectar_rig_facial(arm, partes)
+
+    n_quads = len(partes["cabeza"].data.polygons)
+    print(f"Cabeza_Piel: {n_quads} caras pre-Subsurf + Oreja_Hero.L/.R + Ojos + Nictitantes + 30 Dientes + Lengua + Vibrisas")
+
+    # Pruebas automáticas bloqueantes de Gate 3
+    desv_craneo = F.verificar_aislamiento_craneo(arm, partes["cabeza"])
+    print(f"[OK] Aislamiento craneal bajo los 7 EADs extremos: desplazamiento máx. = {desv_craneo * 1000:.6f} mm (0,000 mm!)")
+    info_boca = F.verificar_boca_sin_penetraciones(arm, partes)
+    print(f"[OK] Boca en bufido máximo: apertura ~{info_boca['apertura_estimada_mm']:.1f} mm, verts lengua fuera = {info_boca['verts_lengua_lejos']}")
+
+    # Verificar que los drivers de Shape Keys (AU143 blink + AU9_10 snarl) y pupila realmente evalúan en vivo!
+    sks = partes["cabeza"].data.shape_keys.key_blocks
+    b_co = [v.co.copy() for v in sks["Basis"].data]
+    n_blink = sum(1 for i, p in enumerate(b_co) if (sks["AU143_blink_L"].data[i].co - p).length > 1e-4)
+    d_blink = max((sks["AU143_blink_L"].data[i].co - p).length for i, p in enumerate(b_co)) * 1000.0
+    d_snarl = max((sks["AU9_10_snarl"].data[i].co - p).length for i, p in enumerate(b_co)) * 1000.0
+    assert n_blink >= 40 and d_blink >= 6.0, f"AU143_blink_L insuficiente: {n_blink} verts, {d_blink:.2f} mm"
+    assert d_snarl >= 3.5, f"AU9_10_snarl insuficiente: {d_snarl:.2f} mm"
+
+    mat_ojo = mats_cab["ojo"]
+    F.aplicar_expresion(arm, {"pupil_dilation": 0.15})
+    deps = bpy.context.evaluated_depsgraph_get()
+    va_slit = [n for n in mat_ojo.evaluated_get(deps).node_tree.nodes if n.type == "VALUE"][0].outputs[0].default_value
+    F.aplicar_expresion(arm, {"pupil_dilation": 0.95})
+    deps = bpy.context.evaluated_depsgraph_get()
+    va_wide = [n for n in mat_ojo.evaluated_get(deps).node_tree.nodes if n.type == "VALUE"][0].outputs[0].default_value
+    assert va_slit < 0.0020 and va_wide > 0.0050, f"Driver pupila no evaluó: slit={va_slit:.5f}, wide={va_wide:.5f}"
+    print(f"[OK] Drivers vivos verificados: AU143_blink ({n_blink} verts, {d_blink:.1f} mm), AU9_10_snarl ({d_snarl:.1f} mm), pupila ({va_slit*1000:.2f} -> {va_wide*1000:.2f} mm)")
+
+    os.makedirs(RENDER_DIR, exist_ok=True)
+    F.reset_facial(arm)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(RENDER_DIR, "gato_fase3_cabeza.blend"))
+
+    # Helper para renderizar 6 estados/ángulos sobre una hoja 3x2
+    cam_data = bpy.data.cameras.new("Cam_Facial")
+    cam_data.type = "ORTHO"
+    cam_data.clip_start = 0.005
+    cam_data.clip_end = 5.0
+    cam = bpy.data.objects.new("Cam_Facial", cam_data)
+    s.collection.objects.link(cam)
+    s.camera = cam
+
+    def render_matriz_6(prefijo: str, paneles: list[tuple[str, str, dict | str, Vector, Vector, float]]):
+        rutas = []
+        for idx, (nom, etq, expr, ctr, dvec, esc) in enumerate(paneles, start=1):
+            F.aplicar_expresion(arm, expr)
+            _configurar_estampa(s, etq)
+            d = dvec.normalized()
+            cam.location = ctr + d * 0.9
+            cam.rotation_euler = (ctr - cam.location).to_track_quat("-Z", "Y").to_euler()
+            cam_data.ortho_scale = esc
+            ruta = os.path.join(RENDER_DIR, f"{prefijo}_{idx:02d}_{nom}.png")
+            s.render.filepath = ruta
+            bpy.ops.render.render(write_still=True)
+            rutas.append(ruta)
+        s.render.use_stamp = False
+        hoja = os.path.join(RENDER_DIR, f"{prefijo}_hoja.png")
+        _componer_grilla(hoja, rutas, cols=3, w=640, h=360)
+        _archivar_revision("fase_03_cabeza_facs", hoja)
+        print(f"Hoja generada y archivada: {hoja}")
+        return hoja
+
+    c_cab = Vector((0.0, -0.246, 0.314))
+    c_hoc = Vector((0.0, -0.286, 0.286))
+
+    # 1. Hoja 360° de anatomía cefálica en reposo (incluyendo Bolsa de Henry y Narinas 3D)
+    if solo in ("todo", "360"):
+        render_matriz_6("fase3_cabeza_360", [
+            ("frente",     "Cabeza 360 · Frente",                       "neutra", c_cab, Vector((0.0, -1.0,  0.04)), 0.205),
+            ("34_izq",     "Cabeza 360 · 3/4 Frontal Izq",              "neutra", c_cab, Vector((0.68,-0.72, 0.14)), 0.210),
+            ("perfil",     "Cabeza 360 · Perfil Izquierdo",             "neutra", c_cab, Vector((1.0,  0.0,  0.02)), 0.215),
+            ("tras_oreja", "Cabeza 360 · 3/4 Trasero (Bolsa de Henry)", "neutra", c_cab + Vector((0, 0.008, 0.008)), Vector((0.76, 0.65, 0.20)), 0.205),
+            ("dorsal",     "Cabeza 360 · Dorsal (Arcos / Orejas)",      "neutra", c_cab, Vector((0.0, -0.10, 1.00)), 0.205),
+            ("narinas",    "Cabeza 360 · Close-up Trufa y Narinas 3D",  "neutra", c_hoc, Vector((0.22,-0.96, 0.08)), 0.068),
+        ])
+
+    # 2. Hoja matriz de los 7 Ear Action Descriptors (CatFACS) — 0,000 mm deformación craneal!
+    if solo in ("todo", "orejas"):
+        render_matriz_6("fase3_orejas_catfacs", [
+            ("ead101", "EAD101 · Adelante (Alerta)",             {"EAD101_L": 1.0, "EAD101_R": 1.0}, c_cab, Vector((0.26,-0.95, 0.12)), 0.215),
+            ("ead102", "EAD102 · Aductor (Juntas)",              {"EAD102_L": 1.0, "EAD102_R": 1.0}, c_cab, Vector((0.0, -1.0,  0.08)), 0.215),
+            ("ead103", "EAD103 · Airplane Ears (Bolsa Henry)",   {"EAD103_L": 1.0, "EAD103_R": 1.0}, c_cab, Vector((0.20,-0.97, 0.12)), 0.215),
+            ("ead104", "EAD104 · Radar 135 deg (Asimetrico .R)", {"EAD101_L": 0.6, "EAD104_R": 1.0}, c_cab, Vector((0.0, -1.0,  0.10)), 0.215),
+            ("ead1056","EAD105+106 · Caidas / Atras",            {"EAD105_L": 0.7, "EAD106_L": 0.8, "EAD105_R": 0.7, "EAD106_R": 0.8}, c_cab, Vector((0.68,-0.72, 0.16)), 0.215),
+            ("ead107", "EAD107 · Constrictor + Radar Trasero",   {"EAD104_L": 0.9, "EAD107_L": 1.0, "EAD103_R": 0.9}, c_cab, Vector((0.55, 0.82, 0.22)), 0.215),
+        ])
+
+    # 3. Hoja matriz de 6 expresiones completas CatFACS (ojos, pupila, tercer párpado, bigotes, boca)
+    if solo in ("todo", "expresiones"):
+        render_matriz_6("fase3_expresiones_catfacs", [
+            ("alerta",  "Alerta · Pupila rendija + AU201",       "alerta_curiosa",           c_cab, Vector((0.22,-0.96, 0.08)), 0.210),
+            ("caza",    "Caza · Pupila dilatada + AU201 max",    "caza_pupila_dilatada",     c_cab, Vector((0.22,-0.96, 0.08)), 0.210),
+            ("squint",  "Confianza · AU47 + Tercer Parpado",     "parpadeo_lento_confianza", c_cab, Vector((0.22,-0.96, 0.08)), 0.210),
+            ("siesta",  "Siesta · AU143 Parpadeo Completo",      "ojos_cerrados_siesta",     c_cab, Vector((0.26,-0.95, 0.08)), 0.210),
+            ("maullido","Maullido · AU26 + Lengua",              "maullido",                 c_cab, Vector((0.35,-0.92, 0.06)), 0.210),
+            ("bufido",  "Bufido · AU27 + AU9/10 + EAD103 + AU200","bufido_defensivo",        c_cab, Vector((0.32,-0.94, 0.06)), 0.210),
+        ])
+
+    # 4. Hoja close-ups de boca abierta (verificando 0 efecto trampilla, dientes, encías, paladar y lengua)
+    if solo in ("todo", "boca"):
+        c_boca = c_cab + Vector((0.0, -0.012, -0.030))
+        render_matriz_6("fase3_boca_detalle", [
+            ("buf_frente", "Bufido · Frente (Colmillos/Encia)",  "bufido_defensivo", c_boca, Vector((0.0, -1.0,  0.00)), 0.195),
+            ("buf_34",     "Bufido · 3/4 (Comisura/Mejilla)",    "bufido_defensivo", c_boca, Vector((0.66,-0.74, 0.05)), 0.200),
+            ("buf_perfil", "Bufido · Perfil (Mandibula TMJ)",    "bufido_defensivo", c_boca, Vector((1.0,  0.0,  0.00)), 0.205),
+            ("bostezo_34", "Bostezo Maximo · AU27 + Lengua",     "bostezo",          c_boca + Vector((0, 0, -0.004)), Vector((0.55,-0.82, 0.04)), 0.210),
+            ("maull_34",   "Maullido · AU26 Apertura Suave",     "maullido",         c_boca + Vector((0, 0,  0.008)), Vector((0.50,-0.86, 0.04)), 0.185),
+            ("paladar",    "Interior Bucal · Paladar/Dientes",   "bostezo",          c_hoc + Vector((0,  0.005, -0.020)), Vector((0.18,-0.94,-0.22)), 0.130),
+        ])
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(description="Validación por fases de modelos/gato_anatomico/")
     parser.add_argument("--fase", type=int, default=0, help="Número de fase a validar (0..6)")
-    parser.add_argument("--solo", type=str, default="todo", help="Subconjunto: todo|esqueleto|reposo|poses")
+    parser.add_argument("--solo", type=str, default="todo", help="Subconjunto: todo|esqueleto|reposo|poses|360|orejas|expresiones|boca")
     parser.add_argument("--poses", type=str, default="", help="Prefijos de pose separados por coma (ej: 02,06,12)")
     args = parser.parse_args(argv)
 
@@ -924,6 +1355,8 @@ def main():
         ejecutar_fase1(solo=args.solo, filtro_poses=filtro)
     elif args.fase == 2:
         ejecutar_fase2(solo=args.solo)
+    elif args.fase == 3:
+        ejecutar_fase3(solo=args.solo)
     else:
         raise NotImplementedError(f"La fase {args.fase} todavía no está implementada; aprueba primero la fase anterior.")
 

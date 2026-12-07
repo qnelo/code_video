@@ -34,4 +34,5 @@ versionadas en el repo bajo `revisiones/`:
 - `revisiones/fase_00_biometria/`
 - `revisiones/fase_01_esqueleto/`
 - `revisiones/fase_02_musculos/`
-- *(se añadirán `fase_03_cabeza_facs/`, `fase_04_piel/`, etc. conforme avancen las fases)*
+- `revisiones/fase_03_cabeza_facs/`
+- *(se añadirán `fase_04_piel/`, `fase_05_mecanicas/`, etc. conforme avancen las fases)*
