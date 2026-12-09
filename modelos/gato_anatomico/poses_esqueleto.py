@@ -31,13 +31,13 @@ def reposo(arm: bpy.types.Object):
     arm["ik_front_R"] = 1.0
     arm["ik_back_L"] = 1.0
     arm["ik_back_R"] = 1.0
-    arm["scapula_auto_track"] = 0.35
+    arm["scapula_auto_track"] = 0.0
     arm.update_tag()
     bpy.context.view_layer.update()
 
 
 def set_ik(arm: bpy.types.Object, front_l: float = 1.0, front_r: float = 1.0,
-           back_l: float = 1.0, back_r: float = 1.0, scapula_track: float = 0.35):
+           back_l: float = 1.0, back_r: float = 1.0, scapula_track: float = 0.0):
     arm["ik_front_L"] = float(front_l)
     arm["ik_front_R"] = float(front_r)
     arm["ik_back_L"] = float(back_l)
@@ -136,13 +136,13 @@ def curvar_cuello_cabeza(arm: bpy.types.Object,
 
 def mover_escapula(arm: bpy.types.Object, suf: str, dx: float = 0.0, dy: float = 0.0, dz: float = 0.0,
                    rx: float = 0.0, ry: float = 0.0, rz: float = 0.0):
-    """Desliza y rota la escápula flotante respecto al tórax."""
+    """Desliza y rota la escápula flotante siguiendo la curvatura cónica del tórax."""
     if dx or dy or dz:
         desplazar_armature(arm, f"scapula_slide{suf}", Vector((dx, dy, dz)))
     if rx or ry or rz:
-        rotar(arm, f"scapula{suf}", "X", rx)
-        rotar(arm, f"scapula{suf}", "Y", ry)
-        rotar(arm, f"scapula{suf}", "Z", rz)
+        # Local X está alineado a la normal del cono costal: retraer (+rx) abre sobre costillas 3-5,
+        # protraer (-rx) abraza el frente estrecho de costillas 1-2 sin despegarse ni clavarse.
+        rotar_local(arm, f"scapula{suf}", rx=rx, ry=ry, rz=rz)
 
 
 def poner_orejas(arm: bpy.types.Object, yaw_out: float = 0.0, pitch_back: float = 0.0,
@@ -221,11 +221,11 @@ def pose_02_sentado_clasico(arm, objs):
     poner_orejas(arm, yaw_out=-8, pitch_back=-4)
 
     for suf, signo in ((".L", 1), (".R", -1)):
-        # Escápulas elevadas sobre la cruz sosteniendo el pecho erguido
-        mover_escapula(arm, suf, dx=signo * 0.002, dy=-0.004, dz=0.016, rx=14.0)
+        # Escápulas elevadas suavemente sobre la cruz sosteniendo el pecho erguido (pegadas al tórax)
+        mover_escapula(arm, suf, dy=-0.003, dz=0.005, rx=6.0)
         # Patas delanteras rectas y casi juntas frente a los pies traseros
-        mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.020, -0.092, 0.011)))
-        mover_a(arm, f"pole_elbow{suf}", Vector((signo * 0.028, 0.060, 0.155)))
+        mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.024, -0.092, 0.011)))
+        mover_a(arm, f"pole_elbow{suf}", Vector((signo * 0.032, 0.060, 0.155)))
         # Patas traseras: metatarsos planos al piso, rodillas bajas y ligeramente abiertas al costado
         mover_a(arm, f"ik_paw_back{suf}", Vector((signo * 0.044, 0.026, 0.011)), rz=signo * 12.0)
         rotar(arm, f"ctrl_hock_pivot{suf}", "X", -68.0)
@@ -249,7 +249,7 @@ def pose_03_sentado_patas_estiradas(arm, objs):
     poner_orejas(arm, yaw_out=-14, pitch_back=-10)
 
     for suf, signo in ((".L", 1), (".R", -1)):
-        mover_escapula(arm, suf, dy=-0.014, dz=0.014, rx=-10.0)
+        mover_escapula(arm, suf, dy=-0.003, dz=0.002, rx=-3.0)
         # Brazos estirados largo hacia adelante en el piso
         mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.026, -0.235, 0.011)))
         rotar(arm, f"ctrl_wrist_pivot{suf}", "X", -22.0)
@@ -278,15 +278,16 @@ def pose_04_esfinge_pan(arm, objs):
     poner_orejas(arm, yaw_out=6, pitch_back=4)
 
     for suf, signo in ((".L", 1), (".R", -1)):
-        # Escápulas suben ligeramente; codo pegado a las costillas, antebrazo avanza al centro y carpo se mete abajo
-        mover_escapula(arm, suf, dx=signo * 0.005, dy=0.002, dz=0.014, rx=6.0)
-        apuntar(arm, f"humerus{suf}", Vector((signo * 0.14, 0.86, -0.48)))
-        apuntar(arm, f"forearm{suf}", Vector((-signo * 0.36, -0.92, -0.14)))
-        apuntar(arm, f"carpus{suf}",  Vector((-signo * 0.85, 0.50, -0.12)))
-        apuntar(arm, f"paw_front{suf}", Vector((-signo * 0.65, 0.74, 0.0)))
+        # Escápulas abrazan el tórax; codo pegado a costillas, antebrazo dirigido al centro,
+        # carpo en flexión palmar pura (local X, 0 desv. lateral Z) metiendo las manos sin cruzarse!
+        mover_escapula(arm, suf, dx=signo * 0.002, dy=-0.002, dz=0.004, rx=4.0)
+        apuntar(arm, f"humerus{suf}", Vector((signo * 0.18, 0.86, -0.46)))
+        apuntar(arm, f"forearm{suf}", Vector((-signo * 0.24, -0.95, -0.18)))
+        rotar_local(arm, f"carpus{suf}", rx=110.0, ry=signo * 12.0, rz=0.0)
+        rotar_local(arm, f"paw_front{suf}", rx=32.0)
 
         # Patas traseras completamente recogidas junto al flanco (fémur adelante, tibia atrás, metatarso plano adelante)
-        apuntar(arm, f"thigh{suf}", Vector((signo * 0.30, -0.92, -0.24)))
+        apuntar(arm, f"thigh{suf}", Vector((signo * 0.30, -0.90, -0.32)))
         apuntar(arm, f"shin{suf}",  Vector((-signo * 0.10, 0.90, -0.42)))
         apuntar(arm, f"hock{suf}",  Vector((signo * 0.08, -0.99, -0.06)))
         apuntar(arm, f"paw_back{suf}", Vector((signo * 0.08, -0.99, 0.0)))
@@ -333,28 +334,27 @@ def pose_06_durmiendo_enroscado(arm, objs):
     """06 · Durmiendo enroscado ('Croissant' — ovillo plano cerrado con cabeza hacia la cola)."""
     reposo(arm)
     set_ik(arm, 0.0, 0.0, 0.0, 0.0, scapula_track=0.0)
-    # 1) Patas recogidas planas bajo el cuerpo (en marco neutro antes de enroscar)
+    # 1) Patas recogidas planas bajo el cuerpo (en marco neutro antes de enroscar; carpo palmar puro)
     for suf, signo in ((".L", 1), (".R", -1)):
-        mover_escapula(arm, suf, dx=signo * 0.004, dy=0.002, dz=0.014, rx=8.0)
-        apuntar(arm, f"humerus{suf}", Vector((signo * 0.14, 0.85, -0.50)))
-        apuntar(arm, f"forearm{suf}", Vector((-signo * 0.34, -0.92, -0.16)))
-        apuntar(arm, f"carpus{suf}",  Vector((-signo * 0.82, 0.56, -0.10)))
-        apuntar(arm, f"paw_front{suf}", Vector((-signo * 0.65, 0.76, 0.0)))
+        mover_escapula(arm, suf, dx=signo * 0.002, dy=-0.002, dz=0.004, rx=4.0)
+        apuntar(arm, f"humerus{suf}", Vector((signo * 0.18, 0.85, -0.48)))
+        apuntar(arm, f"forearm{suf}", Vector((-signo * 0.22, -0.95, -0.18)))
+        rotar_local(arm, f"carpus{suf}", rx=108.0, ry=signo * 10.0, rz=0.0)
+        rotar_local(arm, f"paw_front{suf}", rx=30.0)
 
-        apuntar(arm, f"thigh{suf}", Vector((signo * 0.28, -0.94, -0.18)))
-        apuntar(arm, f"shin{suf}",  Vector((-signo * 0.10, 0.94, -0.32)))
+        apuntar(arm, f"thigh{suf}", Vector((signo * 0.30, -0.88, -0.36)))
+        apuntar(arm, f"shin{suf}",  Vector((-signo * 0.10, 0.92, -0.36)))
         apuntar(arm, f"hock{suf}",  Vector((signo * 0.10, -0.99, -0.04)))
         apuntar(arm, f"paw_back{suf}", Vector((signo * 0.10, -0.99, 0.0)))
 
-    # 2) Enroscar columna, cuello y cabeza estrictamente en el plano horizontal (eje Z del armature)
-    #    y bajar la cabeza al piso hacia las patas traseras cerrando el ovillo ("croissant")
-    curvar_columna(arm, flex_lum=6.0, flex_tor=10.0, lat_lum=74.0, lat_tor=92.0)
-    # Bajar el cuello al suelo (sobre el eje lateral del cuello ya rotado) y seguir girando en Z mundo
-    for i, (dz, rx_loc) in enumerate(((16.0, 12.0), (16.0, 12.0), (14.0, 10.0), (12.0, 8.0)), start=1):
+    # 2) Enroscar columna dentro de `columna_flex_lat_max` (<= 9.6°/lumbar, <= 14.3°/torácico)
+    #    y completar el cierre del ovillo con cuello cervical muy flexible y cabeza apoyada
+    curvar_columna(arm, flex_lum=12.0, flex_tor=14.0, lat_lum=32.0, lat_tor=56.0, twist_tor=10.0)
+    for i, (dz, rx_loc) in enumerate(((24.0, 12.0), (24.0, 12.0), (22.0, 10.0), (20.0, 8.0)), start=1):
         rotar(arm, f"neck_{i}", "Z", dz)
         rotar_local(arm, f"neck_{i}", rx=-rx_loc)
-    rotar(arm, "head", "Z", 18.0)
-    rotar_local(arm, "head", rx=-10.0, ry=24.0)
+    rotar(arm, "head", "Z", 26.0)
+    rotar_local(arm, "head", rx=-10.0, ry=20.0)
     poner_orejas(arm, yaw_out=18, pitch_back=12)
 
     # 3) Cola rodeando el círculo por el lado izquierdo (+X) hasta abrazar la cara
@@ -382,15 +382,15 @@ def pose_07_panza_arriba(arm, objs):
 
     # Manitas dobladas sueltas al aire ("manitos de conejo") y patas traseras relajadas
     for suf, signo in ((".L", 1), (".R", -1)):
-        rotar_local(arm, f"scapula{suf}", rx=-10.0)
+        rotar_local(arm, f"scapula{suf}", rx=-2.0)
         rotar_local(arm, f"humerus{suf}", rx=-38.0, rz=-signo * 24.0)
         rotar_local(arm, f"forearm{suf}", rx=96.0)
         rotar_local(arm, f"carpus{suf}", rx=74.0)
         rotar_local(arm, f"paw_front{suf}", rx=28.0)
 
-        rotar_local(arm, f"thigh{suf}", rx=-12.0, rz=-signo * 28.0)
-        rotar_local(arm, f"shin{suf}", rx=28.0)
-        rotar_local(arm, f"hock{suf}", rx=-20.0)
+        rotar_local(arm, f"thigh{suf}", rx=12.0, rz=signo * 28.0)
+        rotar_local(arm, f"shin{suf}", rx=-28.0)
+        rotar_local(arm, f"hock{suf}", rx=20.0)
 
     poner_cola_curva(arm,
                      pitch_segs=[-10, -8, -4, 0, 4, 8, 10, 10, 8, 6, 4, 2],
@@ -401,18 +401,18 @@ def pose_07_panza_arriba(arm, objs):
 def pose_08_estiramiento_delantero(arm, objs):
     """08 · Estiramiento delantero ('Yoga' — esternón casi al piso, manos muy adelante, grupa y cola altas)."""
     reposo(arm)
-    # Pecho muy bajo adelante, grupa bien alta atrás
-    mover_a(arm, "cog", Vector((0.0, 0.032, 0.142)), rx=34.0)
-    curvar_columna(arm, flex_lum=-22.0, flex_tor=-36.0)
+    # Pecho muy bajo adelante, grupa bien alta atrás (alcance IK 0.0 mm con manos apoyadas en suelo)
+    mover_a(arm, "cog", Vector((0.0, 0.012, 0.140)), rx=32.0)
+    curvar_columna(arm, flex_lum=-22.0, flex_tor=-34.0)
     curvar_cuello_cabeza(arm, pitch_cuello=-16.0, pitch_cabeza=6.0)
     poner_orejas(arm, yaw_out=10, pitch_back=8)
 
     for suf, signo in ((".L", 1), (".R", -1)):
-        mover_escapula(arm, suf, dy=-0.022, dz=0.024, rx=-30.0)
-        mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.028, -0.355, 0.011)))
+        mover_escapula(arm, suf, dy=-0.006, dz=0.004, rx=-8.0)
+        mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.028, -0.312, 0.011)))
         rotar(arm, f"ctrl_wrist_pivot{suf}", "X", -68.0)  # antebrazos descansando casi rasos al piso
-        mover_a(arm, f"pole_elbow{suf}", Vector((signo * 0.036, -0.150, 0.045)))
-        mover_a(arm, f"ik_paw_back{suf}", Vector((signo * 0.032, 0.185, 0.011)))
+        mover_a(arm, f"pole_elbow{suf}", Vector((signo * 0.036, -0.145, 0.045)))
+        mover_a(arm, f"ik_paw_back{suf}", Vector((signo * 0.032, 0.165, 0.011)))
         rotar(arm, f"ctrl_hock_pivot{suf}", "X", 16.0)
 
     poner_cola_dirs(arm, [
@@ -435,7 +435,7 @@ def pose_09_estiramiento_vertical(arm, objs):
 
     for suf, signo in ((".L", 1), (".R", -1)):
         # Escápulas y brazos extendidos completamente hacia arriba-adelante
-        mover_escapula(arm, suf, dy=-0.012, dz=0.016, rx=-28.0)
+        mover_escapula(arm, suf, rx=-3.0)
         rotar(arm, f"humerus{suf}", "X", -78.0)
         rotar(arm, f"forearm{suf}", "X", -28.0)
         rotar(arm, f"carpus{suf}", "X", 18.0)
@@ -465,10 +465,10 @@ def pose_10_acecho_agazapado(arm, objs):
     poner_orejas(arm, yaw_out=-16, pitch_back=-10)
 
     for suf, signo in ((".L", 1), (".R", -1)):
-        # ¡Rasgo felino inconfundible!: al acechar, las escápulas suben muy por encima de la cruz!
-        mover_escapula(arm, suf, dx=signo * 0.005, dy=0.004, dz=0.030, rx=14.0)
+        # Al acechar, las escápulas se elevan sobre la cruz manteniendo contacto deslizado sobre costillas
+        mover_escapula(arm, suf, dx=signo * 0.003, dy=-0.003, dz=0.006, rx=8.0)
         dy_f = -0.025 if signo > 0 else 0.015  # un paso adelantado en sigilo
-        mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.028, -0.135 + dy_f, 0.011)))
+        mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.030, -0.135 + dy_f, 0.011)))
         rotar(arm, f"ctrl_wrist_pivot{suf}", "X", -22.0)
         mover_a(arm, f"pole_elbow{suf}", Vector((signo * 0.046, 0.040, 0.140)))
 
@@ -489,23 +489,23 @@ def pose_11_salto_carga(arm, objs):
     """11 · Salto: carga e impulso (patas traseras en Z explosiva, tren delantero despegando)."""
     reposo(arm)
     set_ik(arm, front_l=0.0, front_r=0.0, back_l=1.0, back_r=1.0, scapula_track=0.0)
-    # Cuerpo impulsándose hacia arriba-adelante a ~38° desde los cuartos traseros comprimidos
-    mover_a(arm, "cog", Vector((0.0, 0.045, 0.175)), rx=-38.0)
-    curvar_columna(arm, flex_lum=14.0, flex_tor=-10.0)
+    # Cuerpo impulsándose hacia arriba-adelante a ~32° desde los cuartos traseros comprimidos (cadera >= 36°)
+    mover_a(arm, "cog", Vector((0.0, 0.045, 0.178)), rx=-31.0)
+    curvar_columna(arm, flex_lum=12.0, flex_tor=-10.0)
     curvar_cuello_cabeza(arm, pitch_cuello=14.0, pitch_cabeza=14.0)
     poner_orejas(arm, yaw_out=-10, pitch_back=-6)
 
     for suf, signo in ((".L", 1), (".R", -1)):
         # Manos despegadas y plegadas bajo el pecho/hombro listas para estirarse en el salto
-        mover_escapula(arm, suf, dy=-0.010, dz=0.014, rx=-12.0)
+        mover_escapula(arm, suf, dy=-0.004, dz=0.004, rx=-4.0)
         apuntar(arm, f"humerus{suf}", Vector((signo * 0.08, 0.35, -0.92)))
         apuntar(arm, f"forearm{suf}", Vector((signo * 0.06, -0.92, 0.38)))
         apuntar(arm, f"carpus{suf}",  Vector((signo * 0.04, -0.86, -0.50)))
         apuntar(arm, f"paw_front{suf}", Vector((0.0, -0.78, -0.62)))
         # Patas traseras cargadas como resorte en Z empujando de puntillas
-        mover_a(arm, f"ik_paw_back{suf}", Vector((signo * 0.036, 0.125, 0.011)))
-        rotar(arm, f"ctrl_hock_pivot{suf}", "X", 10.0)
-        mover_a(arm, f"pole_knee{suf}", Vector((signo * 0.058, -0.060, 0.135)))
+        mover_a(arm, f"ik_paw_back{suf}", Vector((signo * 0.036, 0.148, 0.011)))
+        rotar(arm, f"ctrl_hock_pivot{suf}", "X", 8.0)
+        mover_a(arm, f"pole_knee{suf}", Vector((signo * 0.058, -0.055, 0.135)))
 
     poner_cola_dirs(arm, [
         (0.0, 0.92, -0.38), (0.0, 0.96, -0.28), (0.0, 0.98, -0.18), (0.0, 0.99, -0.10),
@@ -516,28 +516,25 @@ def pose_11_salto_carga(arm, objs):
 
 
 def pose_12_salto_vuelo(arm, objs):
-    """12 · Salto: en el aire (vuelo balístico suspendido, columna extendida, manos al frente)."""
+    """12 · Salto: en el aire (vuelo balístico suspendido en IK continuo, columna extendida, manos al frente)."""
     reposo(arm)
-    set_ik(arm, 0.0, 0.0, 0.0, 0.0, scapula_track=0.0)
-    # Cuerpo suspendido ~20 cm sobre el piso en pleno arco de salto
-    mover_a(arm, "cog", Vector((0.0, -0.015, 0.365)), rx=-10.0)
-    curvar_columna(arm, flex_lum=-22.0, flex_tor=-14.0)  # dorsiflexión elástica en vuelo
+    # IK continuo en las 4 patas -> transición 100 % suave desde acecho y hacia caminata (0 snap FK/IK!)
+    mover_a(arm, "cog", Vector((0.0, -0.015, 0.345)), rx=-10.0)
+    curvar_columna(arm, flex_lum=-20.0, flex_tor=-12.0)  # dorsiflexión elástica en vuelo
     curvar_cuello_cabeza(arm, pitch_cuello=18.0, pitch_cabeza=-6.0)
     poner_orejas(arm, yaw_out=6, pitch_back=8)
 
     for suf, signo in ((".L", 1), (".R", -1)):
-        # Patas delanteras estiradas adelante-abajo buscando el aterrizaje
-        mover_escapula(arm, suf, dy=-0.018, dz=0.014, rx=-26.0)
-        rotar(arm, f"humerus{suf}", "X", -62.0)
-        rotar(arm, f"forearm{suf}", "X", 16.0)
-        rotar(arm, f"carpus{suf}", "X", 24.0)
-        rotar(arm, f"paw_front{suf}", "X", 18.0)
+        # Escápulas adelantadas siguiendo el tórax; manos estiradas adelante-abajo con 0.0 mm error IK
+        mover_escapula(arm, suf, dy=-0.003, dz=0.002, rx=-4.0)
+        mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.026, -0.315, 0.345)), rx=18.0)
+        rotar(arm, f"ctrl_wrist_pivot{suf}", "X", -44.0)
+        mover_a(arm, f"pole_elbow{suf}", Vector((signo * 0.034, -0.095, 0.320)))
 
-        # Patas traseras completamente extendidas atrás tras el impulso
-        rotar(arm, f"thigh{suf}", "X", 64.0)
-        rotar(arm, f"shin{suf}", "X", -44.0)
-        rotar(arm, f"hock{suf}", "X", 46.0)
-        rotar(arm, f"paw_back{suf}", "X", 30.0)
+        # Patas traseras extendidas atrás tras el impulso balístico (0.0 mm error IK y transición <= 16°)
+        mover_a(arm, f"ik_paw_back{suf}", Vector((signo * 0.030, 0.265, 0.165)), rx=44.0)
+        rotar(arm, f"ctrl_hock_pivot{suf}", "X", 50.0)
+        mover_a(arm, f"pole_knee{suf}", Vector((signo * 0.044, 0.025, 0.235)))
 
     # Cola estirada atrás como timón aerodinámico
     poner_cola_dirs(arm, [
@@ -552,21 +549,21 @@ def pose_12_salto_vuelo(arm, objs):
 def pose_13_arco_defensivo(arm, objs):
     """13 · Arco defensivo / Halloween (cifosis extrema en puntillas, patas rígidas, bufido y orejas planas)."""
     reposo(arm)
-    # Lomo muy alto en arco y las 4 patas rectas/tensas de puntillas
-    mover_a(arm, "cog", Vector((0.0, 0.022, 0.252)), rx=-28.0)
-    curvar_columna(arm, flex_lum=44.0, flex_tor=44.0)
-    curvar_cuello_cabeza(arm, pitch_cuello=-26.0, yaw_cuello=18.0,
-                         pitch_cabeza=-18.0, yaw_cabeza=22.0, roll_cabeza=-8.0)
+    # Lomo muy alto en arco (Halloween) y las 4 patas rectas/tensas de puntillas (0.0 mm error IK)
+    mover_a(arm, "cog", Vector((0.0, 0.022, 0.258)), rx=-36.0)
+    curvar_columna(arm, flex_lum=44.0, flex_tor=38.0)
+    curvar_cuello_cabeza(arm, pitch_cuello=-22.0, yaw_cuello=18.0,
+                         pitch_cabeza=-16.0, yaw_cabeza=22.0, roll_cabeza=-8.0)
     rotar(arm, "jaw", "X", 42.0)
     poner_orejas(arm, yaw_out=48, pitch_back=32, roll_flat=42)
 
     for suf, signo in ((".L", 1), (".R", -1)):
-        mover_escapula(arm, suf, dy=0.004, dz=-0.006, rx=8.0)
-        mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.028, -0.072, 0.011)))
-        rotar(arm, f"ctrl_wrist_pivot{suf}", "X", 18.0)
+        mover_escapula(arm, suf, dy=0.0, dz=-0.002, rx=5.5)
+        mover_a(arm, f"ik_paw_front{suf}", Vector((signo * 0.028, -0.095, 0.011)))
+        rotar(arm, f"ctrl_wrist_pivot{suf}", "X", 14.0)
         mover_a(arm, f"pole_elbow{suf}", Vector((signo * 0.032, 0.055, 0.145)))
-        mover_a(arm, f"ik_paw_back{suf}", Vector((signo * 0.032, 0.105, 0.011)))
-        rotar(arm, f"ctrl_hock_pivot{suf}", "X", 24.0)
+        mover_a(arm, f"ik_paw_back{suf}", Vector((signo * 0.032, 0.115, 0.011)))
+        rotar(arm, f"ctrl_hock_pivot{suf}", "X", 22.0)
 
     # Cola en "U" invertida
     poner_cola_dirs(arm, [
@@ -586,14 +583,14 @@ def pose_14_caminata_paso(arm, objs):
     curvar_cuello_cabeza(arm, pitch_cuello=-4.0, yaw_cuello=4.0, pitch_cabeza=4.0)
     poner_orejas(arm, yaw_out=-6, pitch_back=-4)
 
-    # Pata delantera izquierda alcanza adelante (escápula desliza craneal y arriba!)
-    mover_escapula(arm, ".L", dy=-0.016, dz=0.014, rx=-14.0)
-    mover_a(arm, "ik_paw_front.L", Vector((0.020, -0.195, 0.028)), rx=-18.0)
+    # Pata delantera izquierda alcanza adelante (escápula desliza craneal abrazando costillas!)
+    mover_escapula(arm, ".L", dy=-0.005, dz=0.002, rx=-5.0)
+    mover_a(arm, "ik_paw_front.L", Vector((0.024, -0.195, 0.028)), rx=-18.0)
     rotar(arm, "ctrl_wrist_pivot.L", "X", -14.0)
 
     # Pata delantera derecha empujando atrás en contacto
-    mover_escapula(arm, ".R", dy=0.014, dz=-0.006, rx=12.0)
-    mover_a(arm, "ik_paw_front.R", Vector((-0.022, -0.055, 0.011)), rx=14.0)
+    mover_escapula(arm, ".R", dx=-0.003, dy=0.002, dz=-0.001, rx=5.0)
+    mover_a(arm, "ik_paw_front.R", Vector((-0.026, -0.055, 0.011)), rx=14.0)
     rotar(arm, "ctrl_wrist_pivot.R", "X", 18.0)
 
     # Pata trasera izquierda avanzando hacia la huella delantera izquierda (direct register)
@@ -625,7 +622,7 @@ def pose_15_frotamiento_bunting(arm, objs):
     poner_orejas(arm, yaw_out=22, pitch_back=18, roll_flat=16)
 
     # Pasos cortos con apoyo suave y ligera torsión
-    mover_escapula(arm, ".L", dx=0.006, dy=-0.008, dz=0.012, rx=-6.0)
+    mover_escapula(arm, ".L", dx=0.002, dy=-0.004, dz=0.004, rx=-3.0)
     mover_a(arm, "ik_paw_front.L", Vector((0.012, -0.142, 0.011)))
     mover_a(arm, "ik_paw_front.R", Vector((-0.032, -0.095, 0.011)))
     mover_a(arm, "ik_paw_back.L",  Vector((0.022,  0.125, 0.011)))
@@ -653,12 +650,12 @@ def pose_16_acicalandose(arm, objs):
     poner_orejas(arm, yaw_out=14, pitch_back=8)
 
     # Pata delantera izquierda sostiene el cuerpo recta en el suelo
-    mover_escapula(arm, ".L", dz=0.016, rx=12.0)
+    mover_escapula(arm, ".L", dz=0.005, rx=6.0)
     mover_a(arm, "ik_paw_front.L", Vector((0.026, -0.094, 0.011)))
     mover_a(arm, "pole_elbow.L", Vector((0.038, 0.055, 0.155)))
 
     # Pata delantera derecha levantada y doblada frente a la boca en gesto clásico de lavado!
-    mover_escapula(arm, ".R", dy=-0.010, dz=0.018, rx=-14.0)
+    mover_escapula(arm, ".R", dy=-0.004, dz=0.005, rx=-5.0)
     apuntar(arm, "humerus.R", Vector((-0.18, -0.45, -0.86)))
     apuntar(arm, "forearm.R", Vector((0.28, -0.68,  0.68)))
     apuntar(arm, "carpus.R",  Vector((0.36,  0.55,  0.75)))

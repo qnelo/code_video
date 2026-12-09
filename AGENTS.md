@@ -124,7 +124,10 @@ en renderizar con EEVEE en esta máquina. Las plantillas web (`plantilla-canvas`
 - `modelos/`: biblioteca de personajes/modelos procedurales propios en Blender 5.x. Para crear
   modelos orgánicos de alta fidelidad (animales, humanos, criaturas) sigue la plantilla por capas
   anatómicas en `modelos/METODOLOGIA_MODELADO_ANATOMICO.md` (Esqueleto → Rig → Músculos → Cabeza/FACS
-  → Piel/Skin-Slide → Mecánicas → Superficie, con compuertas visuales por fase).
+  → Piel/Skin-Slide → Mecánicas → Superficie). Todo modelo anatómico debe cumplir los gates
+  bloqueantes de su harness (`--rom` con barridos close-up y reel MP4, `0 Dependency cycle detected`,
+  `reporte_gate_X.json` con `"status": "PASS"`, regresión acumulada y aprobación humana explícita)
+  antes de avanzar a la siguiente fase.
 - `proyectos/<video>/`: un video. Sus recursos (audio, imágenes, `.blend`) van en la misma carpeta y
   se cargan con rutas relativas (`AQUI` en Blender; `new URL("./archivo", import.meta.url)` en web).
 - `aprendizajes/<video>/`: lo aprendido haciendo ese video, un archivo por aprendizaje. La carpeta se

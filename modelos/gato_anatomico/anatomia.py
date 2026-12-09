@@ -263,12 +263,12 @@ FORMULA_DENTAL = {
 # - Radio/Ulna: ~92-98 mm (antebrazo casi vertical, levemente inclinado atrás->adelante)
 # - Metacarpo:  ~30-35 mm
 PATA_DEL_L = {
-    "scapula_dorsal":   Vector((0.023, -0.118, 0.258)),      # borde dorsal (cruz)
-    "scapula_spine":    Vector((0.036, -0.134, 0.226)),      # espina escapular media
-    "acromion":         Vector((0.042, -0.151, 0.194)),      # acromion (saliente lateral del hombro)
-    "shoulder":         Vector((0.036, -0.156, 0.190)),      # cavidad glenoidea / cabeza humeral
+    "scapula_dorsal":   Vector((0.022, -0.118, 0.256)),      # borde dorsal (cruz, pegado a caja torácica)
+    "scapula_spine":    Vector((0.033, -0.134, 0.225)),      # espina escapular media
+    "acromion":         Vector((0.037, -0.151, 0.194)),      # acromion (saliente lateral del hombro)
+    "shoulder":         Vector((0.033, -0.156, 0.190)),      # cavidad glenoidea / cabeza humeral
     "clavicle_med":     Vector((0.012, -0.171, 0.186)),      # clavícula vestigial medial
-    "clavicle_lat":     Vector((0.029, -0.165, 0.190)),      # clavícula vestigial lateral
+    "clavicle_lat":     Vector((0.028, -0.165, 0.190)),      # clavícula vestigial lateral
     "elbow":            Vector((0.031, -0.077, 0.130)),      # articulación humerorradial (codo)
     "olecranon":        Vector((0.031, -0.064, 0.137)),      # punta del olécranon (inserción tríceps)
     "carpus":           Vector((0.027, -0.101, 0.040)),      # muñeca (carpo)

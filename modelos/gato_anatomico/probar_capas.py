@@ -30,11 +30,14 @@ if RAIZ not in sys.path:
 
 from modelos.gato_anatomico import anatomia as A  # noqa: E402
 from modelos.gato_anatomico import cabeza as C  # noqa: E402
+from modelos.gato_anatomico import deformacion as D  # noqa: E402
 from modelos.gato_anatomico import esqueleto as E  # noqa: E402
 from modelos.gato_anatomico import musculos as M  # noqa: E402
+from modelos.gato_anatomico import piel as PI  # noqa: E402
 from modelos.gato_anatomico import poses_esqueleto as P  # noqa: E402
 from modelos.gato_anatomico import rig_esqueleto as R  # noqa: E402
 from modelos.gato_anatomico import rig_facial as F  # noqa: E402
+from modelos.gato_anatomico import rom_tests as ROM  # noqa: E402
 
 
 # ================================================================================================
@@ -434,14 +437,26 @@ def material_piel_facial_clay(nombre: str = "Mat_Piel_Clay") -> bpy.types.Materi
     nt.links.new(m_tb.outputs["Value"], m_trufa.inputs[0])
     nt.links.new(m_lat.outputs["Result"], m_trufa.inputs[1])
 
-    # Mezclar color piel clay con trufa rosada húmeda
+    # Mezclar color piel clay con trufa rosada húmeda y almohadillas plantares (`pad_mask` suave!)
     mix_col = nt.nodes.new("ShaderNodeMix"); mix_col.data_type = "RGBA"
     mix_col.inputs["A"].default_value = (0.84, 0.78, 0.72, 1.0)  # Piel clay cálida
     mix_col.inputs["B"].default_value = (0.76, 0.44, 0.46, 1.0)  # Trufa rosada
     nt.links.new(m_trufa.outputs["Value"], mix_col.inputs["Factor"])
 
+    attr_pad = nt.nodes.new("ShaderNodeAttribute")
+    attr_pad.attribute_name = "pad_mask"
+    map_pad = nt.nodes.new("ShaderNodeMapRange"); map_pad.interpolation_type = "SMOOTHSTEP"
+    map_pad.inputs["From Min"].default_value = 0.28
+    map_pad.inputs["From Max"].default_value = 0.62
+    nt.links.new(attr_pad.outputs["Fac"], map_pad.inputs["Value"])
+
+    mix_pad = nt.nodes.new("ShaderNodeMix"); mix_pad.data_type = "RGBA"
+    mix_pad.inputs["B"].default_value = (0.34, 0.24, 0.26, 1.0)  # Almohadillas 3D oscuras nítidas
+    nt.links.new(map_pad.outputs["Result"], mix_pad.inputs["Factor"])
+    nt.links.new(mix_col.outputs["Result"], mix_pad.inputs["A"])
+
     scale_sh = nt.nodes.new("ShaderNodeVectorMath"); scale_sh.operation = "SCALE"
-    nt.links.new(mix_col.outputs["Result"], scale_sh.inputs[0])
+    nt.links.new(mix_pad.outputs["Result"], scale_sh.inputs[0])
     nt.links.new(add_tot.outputs["Value"], scale_sh.inputs["Scale"])
     nt.links.new(scale_sh.outputs["Vector"], emi.inputs["Color"])
     nt.links.new(emi.outputs["Emission"], out.inputs["Surface"])
@@ -494,6 +509,34 @@ def material_boca_mucosa(nombre: str = "Mat_Boca_Mucosa") -> bpy.types.Material:
     return mat
 
 
+def material_piel_rayosx(nombre: str = "Mat_Piel_RayosX") -> bpy.types.Material:
+    """Material translúcido Fresnel para auditar el calce exacto de la piel sobre huesos y músculos."""
+    mat = bpy.data.materials.new(nombre)
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    mix = nt.nodes.new("ShaderNodeMixShader")
+    trn = nt.nodes.new("ShaderNodeBsdfTransparent")
+    emi = nt.nodes.new("ShaderNodeEmission")
+    emi.inputs["Color"].default_value = (0.78, 0.90, 0.98, 1.0)
+    emi.inputs["Strength"].default_value = 1.05
+
+    lw = nt.nodes.new("ShaderNodeLayerWeight")
+    lw.inputs["Blend"].default_value = 0.42
+    map_a = nt.nodes.new("ShaderNodeMapRange")
+    map_a.clamp = True
+    map_a.inputs["From Min"].default_value = 0.0
+    map_a.inputs["From Max"].default_value = 1.0
+    map_a.inputs["To Min"].default_value = 0.18
+    map_a.inputs["To Max"].default_value = 0.78
+    nt.links.new(lw.outputs["Facing"], map_a.inputs["Value"])
+    nt.links.new(map_a.outputs["Result"], mix.inputs["Fac"])
+    nt.links.new(trn.outputs["BSDF"], mix.inputs[1])
+    nt.links.new(emi.outputs["Emission"], mix.inputs[2])
+    nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
+    return mat
+
+
 def configurar_playblast(s: bpy.types.Scene, ancho: int = 800, alto: int = 450, muestras: int = 4):
     """Configura Cycles CPU ultra-rápido con 0 rebotes para playblast headless."""
     s.render.engine = "CYCLES"
@@ -505,7 +548,7 @@ def configurar_playblast(s: bpy.types.Scene, ancho: int = 800, alto: int = 450, 
     s.cycles.glossy_bounces = 0
     s.cycles.transmission_bounces = 0
     s.cycles.volume_bounces = 0
-    s.cycles.transparent_max_bounces = 2
+    s.cycles.transparent_max_bounces = 6
     s.cycles.use_denoising = False
 
     s.render.resolution_x = ancho
@@ -870,7 +913,9 @@ def ejecutar_fase0():
     print(f"Archivada en revisiones: {rev}")
 
 
-def ejecutar_fase1(solo: str = "todo", filtro_poses: list[str] | None = None):
+def ejecutar_fase1(solo: str = "todo", filtro_poses: list[str] | None = None,
+                   rom: bool = False, articulaciones: list[str] | None = None,
+                   sin_video: bool = False, strict: bool = True):
     print("=" * 72)
     print("GATE 1 · ESQUELETO 3D REAL + RIG BIOMECÁNICO + 16 POSES FELINAS")
     print("=" * 72)
@@ -1011,8 +1056,28 @@ def ejecutar_fase1(solo: str = "todo", filtro_poses: list[str] | None = None):
             _archivar_revision("fase_01_esqueleto", mosaico)
             print(f"Mosaico catálogo 16 poses: {mosaico}")
 
+    # 3. Validación articular ROM + métricas bloqueantes + reporte Gate 1
+    if rom or solo == "rom":
+        res_gate1 = {
+            "ciclos_dependencia": ROM.verificar_cero_ciclos_dependencia(arm),
+            "cinematica_osea": ROM.auditar_cinematica_osea(
+                arm, por_hueso, articulaciones_rom=articulaciones,
+            ),
+        }
+        _, rep1 = ROM.guardar_reporte_gate(1, "fase_01_esqueleto", res_gate1)
+        ROM.generar_hojas_rom(s, arm, fase=1, subcarpeta="fase_01_esqueleto", articulaciones=articulaciones)
+        if not sin_video:
+            ROM.generar_reel_rom_mp4(s, arm, todos_objs, fase=1, articulaciones=articulaciones)
+        if strict and rep1["status"] == "FAIL":
+            raise RuntimeError(
+                f"Gate 1 FAIL ({rep1['resumen']['failed']} checks fallados: "
+                f"{', '.join(rep1['resumen']['checks_fallados'])})"
+            )
 
-def ejecutar_fase2(solo: str = "todo"):
+
+def ejecutar_fase2(solo: str = "todo", rom: bool = False,
+                   articulaciones: list[str] | None = None,
+                   sin_video: bool = False, strict: bool = True):
     print("=" * 72)
     print("GATE 2 · CAPA MUSCULAR (ÉCORCHÉ VIVO · 24+ GRUPOS BILATERALES)")
     print("=" * 72)
@@ -1070,7 +1135,8 @@ def ejecutar_fase2(solo: str = "todo"):
         res = []
         for hm in musculos_clave:
             sx = arm.pose.bones[hm].matrix.to_scale().x
-            assert 0.65 <= sx <= 1.60, f"Escala muscular fuera de rango en {nom_p}/{hm}: {sx:.3f}"
+            if strict or not rom:
+                assert 0.65 <= sx <= 1.60, f"Escala muscular fuera de rango en {nom_p}/{hm}: {sx:.3f}"
             res.append(f"{hm[2:-2]}={sx:.2f}x")
         print(f"  {nom_p:16s}: " + ", ".join(res))
 
@@ -1189,6 +1255,27 @@ def ejecutar_fase2(solo: str = "todo"):
             _componer_grilla(hoja_b, imgs_b, cols=3, w=640, h=360)
             _archivar_revision("fase_02_musculos", hoja_b)
             print(f"Hoja Écorché {suf_b}: {hoja_b}")
+
+    # 3. Validación articular ROM muscular + regresión Gate 1 + reporte Gate 2
+    if rom or solo == "rom":
+        res_gate2 = {
+            "ciclos_dependencia": ROM.verificar_cero_ciclos_dependencia(arm),
+            "regresion_gate1_osea": ROM.auditar_cinematica_osea(
+                arm, por_hueso, articulaciones_rom=articulaciones,
+            ),
+            "cinematica_muscular": ROM.auditar_cinematica_muscular(
+                arm, info_mus["malla"], por_hueso,
+            ),
+        }
+        _, rep2 = ROM.guardar_reporte_gate(2, "fase_02_musculos", res_gate2)
+        ROM.generar_hojas_rom(s, arm, fase=2, subcarpeta="fase_02_musculos", articulaciones=articulaciones)
+        if not sin_video:
+            ROM.generar_reel_rom_mp4(s, arm, objs_esq, fase=2, articulaciones=articulaciones)
+        if strict and rep2["status"] == "FAIL":
+            raise RuntimeError(
+                f"Gate 2 FAIL ({rep2['resumen']['failed']} checks fallados: "
+                f"{', '.join(rep2['resumen']['checks_fallados'])})"
+            )
 
 
 def ejecutar_fase3(solo: str = "todo"):
@@ -1340,23 +1427,408 @@ def ejecutar_fase3(solo: str = "todo"):
         ])
 
 
+def ejecutar_fase4(solo: str = "todo", rom: bool = False,
+                   articulaciones: list[str] | None = None,
+                   sin_video: bool = False, strict: bool = True):
+    print("=" * 72)
+    print("GATE 4 · FASCIA, PIEL HERO UNIFICADA Y SKIN-SLIDING (CLAY SIN PELO)")
+    print("=" * 72)
+    A.validar_anatomia(verbose=False)
+
+    s = limpiar_escena()
+    configurar_playblast(s, ancho=800, alto=450, muestras=4)
+
+    col_entorno = bpy.data.collections.new("00_Entorno")
+    col_rig = bpy.data.collections.new("00_Rig")
+    col_esq = bpy.data.collections.new("01_Esqueleto")
+    col_mus = bpy.data.collections.new("02_Musculos")
+    col_aux = bpy.data.collections.new("03_Cabeza_Aux")
+    col_piel = bpy.data.collections.new("04_Piel")
+    for c in (col_entorno, col_rig, col_esq, col_mus, col_aux, col_piel):
+        s.collection.children.link(c)
+
+    agregar_piso_grilla(col_entorno)
+
+    # 1. Capas internas: Esqueleto (Fase 1) + Rig (Fase 1B) + 56 Músculos vivos (Fase 2)
+    mats_esq = [
+        material_matcap("Mat_Hueso",     (0.88, 0.84, 0.74), especular=0.30, fresnel=0.22),
+        material_matcap("Mat_Cartilago", (0.62, 0.78, 0.85), especular=0.20, fresnel=0.25),
+        material_matcap("Mat_Diente_Esq",(0.97, 0.96, 0.93), especular=0.45, fresnel=0.18),
+        material_matcap("Mat_Ojo_Ref",   (0.42, 0.82, 0.48), especular=0.35, fresnel=0.25),
+    ]
+    mats_mus = [
+        material_musculo_fibras("Mat_Musculo"),
+        material_matcap("Mat_Tendon", (0.86, 0.83, 0.77), especular=0.38, fresnel=0.28),
+    ]
+    por_hueso = E.construir_esqueleto(col_esq, mats_esq)
+    arm = R.construir_rig_esqueleto(col_rig, por_hueso)
+    objs_esq = [o for lista in por_hueso.values() for o in lista]
+
+    info_mus = M.construir_musculos(col_mus, arm, mats_mus)
+    objs_mus = [info_mus["malla"]]
+    objs_ecorche = objs_esq + objs_mus
+
+    # 2. Registrar propiedades CatFACS antes de crear Mat_Ojo_Hero y construir Piel Hero unificada
+    F.registrar_props_catfacs(arm)
+    mats_piel = {
+        "cabeza": [
+            material_piel_facial_clay("Mat_Piel_Clay"),                                             # 0: Piel clay + trufa SDF
+            material_matcap("Mat_Trufa",        (0.76, 0.44, 0.46), especular=0.50, fresnel=0.25),  # 1: Trufa
+            material_matcap("Mat_Oreja_In",     (0.86, 0.64, 0.62), especular=0.18, fresnel=0.20),  # 2: Concha auricular
+            material_matcap("Mat_Almohadilla",  (0.32, 0.24, 0.26), especular=0.30, fresnel=0.15),  # 3: Almohadillas 3D!
+            material_boca_mucosa("Mat_Boca_Mucosa"),                                                # 4: Mucosa bucal
+            material_matcap("Mat_Delineado",    (0.14, 0.12, 0.12), especular=0.28, fresnel=0.15),  # 5: Labio palpebral
+            material_matcap("Mat_Narina_Int",   (0.14, 0.06, 0.07), especular=0.08, fresnel=0.04),  # 6: Narinas 3D
+        ],
+        "ojo":        material_ojo_catfacs(arm, "Mat_Ojo_Hero"),
+        "nictitante": material_matcap("Mat_Nictitante", (0.90, 0.74, 0.75), especular=0.35, fresnel=0.22),
+        "diente":     material_matcap("Mat_Diente",     (0.97, 0.96, 0.92), especular=0.45, fresnel=0.18),
+        "lengua":     material_matcap("Mat_Lengua",     (0.84, 0.42, 0.46), especular=0.35, fresnel=0.22),
+        "vibrisa":    material_matcap("Mat_Vibrisa",    (0.95, 0.95, 0.93), especular=0.20, fresnel=0.15),
+    }
+
+    partes = PI.construir_piel_hero(col_piel, col_aux, mats_piel, objs_ecorche=objs_ecorche)
+    piel = partes["piel"]
+    D.conectar_deformacion_completa(arm, partes, col_musculos=col_mus)
+
+    # 3. Verificaciones automáticas bloqueantes de Gate 4
+    topo = PI.validar_topologia_piel(piel)
+    print(f"[OK] Topología Gato_Hero_Piel: {topo['n_faces']} caras ({topo['n_quads']} quads), "
+          f"no_manifold={topo['no_manifold']}, sueltos={topo['sueltos']}, z_min={topo['z_min_mm']:.2f} mm, UVs={topo['uvs']}")
+
+    desv_craneo = F.verificar_aislamiento_craneo(arm, piel)
+    print(f"[OK] Aislamiento craneal en malla unificada (7 EADs): {desv_craneo * 1000:.6f} mm (0,000 mm!)")
+
+    # Verificar estiramiento de aristas en 5 poses extremas (0 vértices explotados!)
+    print("Validando estiramiento de aristas y PSD en poses extremas:")
+    for nom_p, fn_p in (
+        ("sentado",      P.pose_02_sentado_clasico),
+        ("enroscado",    P.pose_06_durmiendo_enroscado),
+        ("estiramiento", P.pose_08_estiramiento_delantero),
+        ("acecho",       P.pose_10_acecho_agazapado),
+        ("salto_vuelo",  P.pose_12_salto_vuelo),
+    ):
+        fn_p(arm, objs_esq)
+        p99, mx = D.medir_estiramiento_aristas(piel)
+        lim_p99 = 2.90 if nom_p == "salto_vuelo" else 2.35
+        if strict or not rom:
+            assert p99 < lim_p99 and mx < 10.0, f"Estiramiento excesivo en {nom_p}: p99={p99:.2f}x, max={mx:.2f}x"
+        print(f"  {nom_p:14s}: p99={p99:.2f}x, max={mx:.2f}x")
+
+    P.reposo(arm)
+    F.reset_facial(arm)
+
+    # Ocultar Esqueleto y Músculos del render (siguen activos en viewport/depsgraph para Skin_Slide_Musculos!)
+    objs_vis_piel = [piel, partes["oreja_l"], partes["oreja_r"], partes["ojo_l"], partes["ojo_r"],
+                     partes["nict_l"], partes["nict_r"], partes["lengua"], partes["dientes_sup"],
+                     partes["dientes_inf"], partes["vibrisas"]]
+
+    def _modo_render(mostrar_piel: bool, mostrar_ecorche: bool):
+        for o in objs_vis_piel:
+            o.hide_render = not mostrar_piel
+        for o in objs_ecorche:
+            o.hide_render = not mostrar_ecorche
+
+    _modo_render(mostrar_piel=True, mostrar_ecorche=False)
+
+    os.makedirs(RENDER_DIR, exist_ok=True)
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(RENDER_DIR, "gato_fase4_piel.blend"))
+    print(f"Escena guardada: {os.path.join(RENDER_DIR, 'gato_fase4_piel.blend')}")
+
+    # 4. Hoja de contacto 6-up en reposo (clay sin pelo + close-ups escápula/patas/Aquiles/almohadillas)
+    if solo in ("todo", "reposo"):
+        P.reposo(arm)
+        P.asentar_en_piso(arm, [piel], 0.0005)
+        c_cuerpo = Vector((0.0, 0.03, 0.175))
+        vistas_rep = [
+            ("lado_izq",     c_cuerpo, Vector((1.0,  0.0,  0.0)),  0.90),
+            ("tres_cuartos", c_cuerpo, Vector((0.72,-0.68, 0.30)), 0.86),
+            ("frente",       Vector((0.0, 0.0, 0.190)), Vector((0.0, -1.0, 0.02)), 0.62),
+            ("dorsal",       Vector((0.0, 0.04, 0.18)), Vector((0.0,  0.0,  1.0)), 0.96),
+            ("hombro_pata",  Vector((0.025,-0.120, 0.130)), Vector((0.80,-0.58, 0.18)), 0.34),
+            ("muslo_aquiles",Vector((0.028, 0.135, 0.130)), Vector((0.86, 0.48, 0.14)), 0.32),
+        ]
+        etq_rep = [
+            "Piel Clay Reposo · Perfil Izquierdo",
+            "Piel Clay Reposo · 3/4 Frontal",
+            "Piel Clay Reposo · Frente",
+            "Piel Clay Reposo · Dorsal (Escapulas / Cintura)",
+            "Piel Clay · Close-up Hombro, Codo y Pata Delantera",
+            "Piel Clay · Close-up Muslo, Tendon Aquiles y Pata Trasera",
+        ]
+        hoja_rep = renderizar_hoja_6up(s, "fase4_piel_reposo", vistas_rep, etiquetas=etq_rep)
+        _archivar_revision("fase_04_piel", hoja_rep)
+        print(f"Hoja piel reposo: {hoja_rep}")
+
+        # 4B. Hoja de auditoría Rayos X (Piel translúcida encima del Esqueleto + 56 Músculos reales!)
+        mat_rx = material_piel_rayosx("Mat_Piel_RayosX")
+        mats_orig = list(piel.data.materials)
+        for i_m in range(len(piel.data.materials)):
+            piel.data.materials[i_m] = mat_rx
+        for o in objs_vis_piel:
+            o.hide_render = (o is not piel)
+        for o in objs_ecorche:
+            o.hide_render = False
+        etq_rx = [
+            "Calce Ecorche (Rayos X) · Perfil Izquierdo",
+            "Calce Ecorche (Rayos X) · 3/4 Frontal",
+            "Calce Ecorche (Rayos X) · Frente",
+            "Calce Ecorche (Rayos X) · Dorsal",
+            "Calce Ecorche (Rayos X) · Hombro y Pata Delantera",
+            "Calce Ecorche (Rayos X) · Muslo, Aquiles y Pata Trasera",
+        ]
+        hoja_rx = renderizar_hoja_6up(s, "fase4_calce_ecorche", vistas_rep, etiquetas=etq_rx)
+        _archivar_revision("fase_04_piel", hoja_rx)
+        print(f"Hoja calce Ecorche (Rayos X): {hoja_rx}")
+        for i_m, m_o in enumerate(mats_orig):
+            piel.data.materials[i_m] = m_o
+        _modo_render(mostrar_piel=True, mostrar_ecorche=False)
+
+    # 5. Hoja diagnóstica Skin-Slide / Écorché lado a lado + almohadillas 3D
+    if solo in ("todo", "reposo", "skinslide"):
+        cam_data = bpy.data.cameras.new("Cam_SkinSlide")
+        cam_data.type = "ORTHO"
+        cam_data.clip_start = 0.005
+        cam_data.clip_end = 10.0
+        cam = bpy.data.objects.new("Cam_SkinSlide", cam_data)
+        s.collection.objects.link(cam)
+        s.camera = cam
+
+        def _snap(nom: str, etq: str, ctr: Vector, dvec: Vector, esc: float) -> str:
+            _configurar_estampa(s, etq)
+            d = dvec.normalized()
+            cam.location = ctr + d * 1.6
+            cam.rotation_euler = (ctr - cam.location).to_track_quat("-Z", "Y").to_euler()
+            cam_data.ortho_scale = esc
+            ruta = os.path.join(RENDER_DIR, f"fase4_ss_{nom}.png")
+            s.render.filepath = ruta
+            bpy.ops.render.render(write_still=True)
+            return ruta
+
+        rutas_ss = []
+        # Acecho (escápulas visibles): Clay vs Écorché
+        P.pose_10_acecho_agazapado(arm, [piel])
+        mn, mx = _bbox_evaluada([piel])
+        ctr_a = (mn + mx) * 0.5
+        _modo_render(True, False)
+        rutas_ss.append(_snap("acecho_clay", "Acecho · Piel Clay (Escapulas / Skin-Slide)", ctr_a, Vector((0.76,-0.64, 0.36)), 0.72))
+        _modo_render(False, True)
+        rutas_ss.append(_snap("acecho_eco",  "Acecho · Ecorche Interno (Referencia)",       ctr_a, Vector((0.76,-0.64, 0.36)), 0.72))
+
+        # Sentado clásico (pliegue muslo-abdomen): Clay vs Écorché
+        P.pose_02_sentado_clasico(arm, [piel])
+        mn, mx = _bbox_evaluada(objs_vis_piel)
+        ctr_s = (mn + mx) * 0.5
+        _modo_render(True, False)
+        rutas_ss.append(_snap("sentado_clay", "Sentado · Piel Clay (Pliegue Muslo-Abdomen)", ctr_s, Vector((0.88,-0.45, 0.22)), 0.72))
+        _modo_render(False, True)
+        rutas_ss.append(_snap("sentado_eco",  "Sentado · Ecorche Interno (Referencia)",      ctr_s, Vector((0.88,-0.45, 0.22)), 0.72))
+
+        # Salto vuelo (extensión tendón de Aquiles) + Close-up plantar almohadillas 3D (ocultando el piso!)
+        P.pose_12_salto_vuelo(arm, [piel])
+        mn, mx = _bbox_evaluada(objs_vis_piel)
+        ctr_v = (mn + mx) * 0.5
+        _modo_render(True, False)
+        rutas_ss.append(_snap("vuelo_clay", "Salto Vuelo · Piel Clay (Extension / Aquiles)", ctr_v, Vector((0.92,-0.38, 0.16)), 1.08))
+
+        # Close-up inferior de patas y almohadillas 3D en reposo (ocultando el suelo solo para esta toma!)
+        P.reposo(arm)
+        P.asentar_en_piso(arm, [piel], 0.0005)
+        for o_ent in col_entorno.objects:
+            o_ent.hide_render = True
+        rutas_ss.append(_snap("pads", "Close-up Plantar · 4 Dedos y Almohadillas 3D",
+                              Vector((0.026, -0.117, 0.006)), Vector((0.08, -0.05, -1.0)), 0.095))
+        for o_ent in col_entorno.objects:
+            o_ent.hide_render = False
+
+        s.render.use_stamp = False
+        hoja_ss = os.path.join(RENDER_DIR, "fase4_skinslide_detalle_hoja.png")
+        _componer_grilla(hoja_ss, rutas_ss, cols=3, w=640, h=360)
+        _archivar_revision("fase_04_piel", hoja_ss)
+        print(f"Hoja Skin-Slide / detalle: {hoja_ss}")
+
+    # 6. Catálogo 4x4 de las 16 poses en Piel Clay + 4 hojas multi-ángulo de 8 poses clave
+    if solo in ("todo", "poses"):
+        _modo_render(True, False)
+        cam_data = bpy.data.cameras.new("Cam_Piel_Poses")
+        cam_data.type = "ORTHO"
+        cam_data.clip_start = 0.005
+        cam_data.clip_end = 10.0
+        cam = bpy.data.objects.new("Cam_Piel_Poses", cam_data)
+        s.collection.objects.link(cam)
+        s.camera = cam
+
+        pares_detalle = {
+            "02_sentado_clasico", "04_esfinge_pan",
+            "06_durmiendo_enroscado", "07_panza_arriba",
+            "08_estiramiento_delantero", "10_acecho_agazapado",
+            "12_salto_vuelo", "14_caminata_paso",
+        }
+        rutas_por_id = {}
+        rutas_hero_34 = []
+
+        for pid, titulo, fn_pose, modo_cam3 in P.CATALOGO_16_POSES:
+            fn_pose(arm, [piel])
+            mn, mx = _bbox_evaluada(objs_vis_piel)
+            centro = (mn + mx) * 0.5
+            ext = mx - mn
+            esc_lado = max(ext.y * 1.24, ext.z * 2.15, 0.58)
+            esc_34 = max(max(ext.x, ext.y) * 1.28, ext.z * 2.05, 0.58)
+            if modo_cam3 == "cenital":
+                cam3_dir, cam3_etq = Vector((0.10, -0.05, 1.0)), "Cenital"
+                esc_3 = max(ext.x * 2.15, ext.y * 1.32, 0.56)
+            elif modo_cam3 == "frente":
+                cam3_dir, cam3_etq = Vector((0.20, -1.0, 0.18)), "Frente / 3/4"
+                esc_3 = max(ext.x * 1.95, ext.z * 2.10, 0.52)
+            else:
+                cam3_dir, cam3_etq = Vector((-0.74, 0.66, 0.34)), "3/4 Trasero-Der"
+                esc_3 = esc_34
+
+            angulos = [("34", centro, Vector((0.76, -0.66, 0.34)), esc_34, f"Clay · {titulo} · 3/4")]
+            if pid in pares_detalle:
+                angulos = [
+                    ("lado", centro, Vector((1.0, 0.0, 0.0)),     esc_lado, f"Clay · {titulo} · Perfil"),
+                    ("34",   centro, Vector((0.76, -0.66, 0.34)), esc_34,   f"Clay · {titulo} · 3/4"),
+                    ("ang3", centro, cam3_dir,                    esc_3,    f"Clay · {titulo} · {cam3_etq}"),
+                ]
+
+            imgs = {}
+            for suf_a, ctr, dvec, esc, etq in angulos:
+                _configurar_estampa(s, etq)
+                d = dvec.normalized()
+                cam.location = ctr + d * 1.8
+                cam.rotation_euler = (ctr - cam.location).to_track_quat("-Z", "Y").to_euler()
+                cam_data.ortho_scale = esc
+                ruta = os.path.join(RENDER_DIR, f"fase4_pose_{pid}_{suf_a}.png")
+                s.render.filepath = ruta
+                bpy.ops.render.render(write_still=True)
+                imgs[suf_a] = ruta
+
+            rutas_por_id[pid] = imgs
+            rutas_hero_34.append(imgs["34"])
+            print(f"  [OK] Clay {titulo}")
+
+        s.render.use_stamp = False
+
+        mosaico = os.path.join(RENDER_DIR, "fase4_piel_16_poses.png")
+        _componer_grilla(mosaico, rutas_hero_34, cols=4, w=480, h=270)
+        _archivar_revision("fase_04_piel", mosaico)
+        print(f"Mosaico Piel Clay 16 poses: {mosaico}")
+
+        bloques = [
+            ("A_sentado_esfinge",     "02_sentado_clasico",        "04_esfinge_pan"),
+            ("B_enroscado_panza",     "06_durmiendo_enroscado",    "07_panza_arriba"),
+            ("C_estiramiento_acecho", "08_estiramiento_delantero", "10_acecho_agazapado"),
+            ("D_salto_caminata",      "12_salto_vuelo",            "14_caminata_paso"),
+        ]
+        for suf_b, id_a, id_b in bloques:
+            imgs_b = [
+                rutas_por_id[id_a]["lado"], rutas_por_id[id_a]["34"], rutas_por_id[id_a]["ang3"],
+                rutas_por_id[id_b]["lado"], rutas_por_id[id_b]["34"], rutas_por_id[id_b]["ang3"],
+            ]
+            hoja_b = os.path.join(RENDER_DIR, f"fase4_piel_{suf_b}_hoja.png")
+            _componer_grilla(hoja_b, imgs_b, cols=3, w=640, h=360)
+            _archivar_revision("fase_04_piel", hoja_b)
+            print(f"Hoja Piel Clay {suf_b}: {hoja_b}")
+
+    # 7. Validación articular ROM Piel + Rayos X + regresión acumulada Gates 1-3 + reporte Gate 4
+    if rom or solo == "rom":
+        res_gate4 = {
+            "ciclos_dependencia": ROM.verificar_cero_ciclos_dependencia(arm),
+            "regresion_gate1_osea": ROM.auditar_cinematica_osea(
+                arm, por_hueso, articulaciones_rom=articulaciones,
+            ),
+            "regresion_gate2_muscular": ROM.auditar_cinematica_muscular(
+                arm, info_mus["malla"], por_hueso,
+            ),
+            "regresion_gate3_facial": {
+                "aislamiento_craneo_ead": ROM._check(
+                    round(desv_craneo * 1000.0, 6), "< 0.01 mm", desv_craneo * 1000.0 < 0.01,
+                    f"desv_max={desv_craneo * 1000.0:.6f} mm",
+                ),
+            },
+            "piel_y_deformacion": ROM.auditar_piel_y_deformacion(
+                arm, piel, info_mus["malla"], objs_esq,
+            ),
+        }
+        _, rep4 = ROM.guardar_reporte_gate(4, "fase_04_piel", res_gate4)
+
+        mat_rx_rom = bpy.data.materials.get("Mat_Piel_RayosX") or material_piel_rayosx("Mat_Piel_RayosX")
+        mats_orig_rom = list(piel.data.materials)
+
+        def _modo_clay_rx(usar_rx: bool):
+            if usar_rx:
+                for i_m in range(len(piel.data.materials)):
+                    piel.data.materials[i_m] = mat_rx_rom
+                for o in objs_vis_piel:
+                    o.hide_render = (o is not piel)
+                for o in objs_ecorche:
+                    o.hide_render = False
+            else:
+                for i_m, m_o in enumerate(mats_orig_rom):
+                    piel.data.materials[i_m] = m_o
+                _modo_render(mostrar_piel=True, mostrar_ecorche=False)
+
+        try:
+            ROM.generar_hojas_rom(
+                s, arm, fase=4, subcarpeta="fase_04_piel",
+                articulaciones=articulaciones, modo_clay_rx=_modo_clay_rx,
+            )
+            if not sin_video:
+                ROM.generar_reel_rom_mp4(
+                    s, arm, [piel], fase=4,
+                    articulaciones=articulaciones, modo_clay_rx=_modo_clay_rx,
+                )
+        finally:
+            _modo_clay_rx(False)
+
+        if strict and rep4["status"] == "FAIL":
+            raise RuntimeError(
+                f"Gate 4 FAIL ({rep4['resumen']['failed']} checks fallados: "
+                f"{', '.join(rep4['resumen']['checks_fallados'])})"
+            )
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(description="Validación por fases de modelos/gato_anatomico/")
     parser.add_argument("--fase", type=int, default=0, help="Número de fase a validar (0..6)")
-    parser.add_argument("--solo", type=str, default="todo", help="Subconjunto: todo|esqueleto|reposo|poses|360|orejas|expresiones|boca")
+    parser.add_argument("--solo", type=str, default=None, help="Subconjunto: todo|esqueleto|reposo|poses|360|orejas|expresiones|boca|skinslide|rom")
     parser.add_argument("--poses", type=str, default="", help="Prefijos de pose separados por coma (ej: 02,06,12)")
+    parser.add_argument("--rom", action="store_true", help="Ejecuta auditorías ROM bloqueantes, hojas close-up ROM y reel MP4")
+    parser.add_argument("--articulaciones", type=str, default="", help="Articulaciones ROM separadas por coma (default: todas)")
+    parser.add_argument("--sin-video", action="store_true", help="Omite la compilación del micro-clip MP4 ROM")
+    parser.add_argument("--no-strict", action="store_true", help="No aborta con exit code 1 si reporte_gate_X.json marca FAIL")
     args = parser.parse_args(argv)
+
+    usar_rom = bool(args.rom or args.solo == "rom")
+    solo_eff = args.solo if args.solo is not None else ("rom" if args.rom else "todo")
+    arts_lista = [x.strip() for x in args.articulaciones.split(",") if x.strip()] if args.articulaciones else None
+    strict = not args.no_strict
 
     if args.fase == 0:
         ejecutar_fase0()
     elif args.fase == 1:
         filtro = [x.strip() for x in args.poses.split(",") if x.strip()] if args.poses else None
-        ejecutar_fase1(solo=args.solo, filtro_poses=filtro)
+        ejecutar_fase1(
+            solo=solo_eff, filtro_poses=filtro,
+            rom=usar_rom, articulaciones=arts_lista,
+            sin_video=args.sin_video, strict=strict,
+        )
     elif args.fase == 2:
-        ejecutar_fase2(solo=args.solo)
+        ejecutar_fase2(
+            solo=solo_eff,
+            rom=usar_rom, articulaciones=arts_lista,
+            sin_video=args.sin_video, strict=strict,
+        )
     elif args.fase == 3:
-        ejecutar_fase3(solo=args.solo)
+        ejecutar_fase3(solo=solo_eff)
+    elif args.fase == 4:
+        ejecutar_fase4(
+            solo=solo_eff,
+            rom=usar_rom, articulaciones=arts_lista,
+            sin_video=args.sin_video, strict=strict,
+        )
     else:
         raise NotImplementedError(f"La fase {args.fase} todavía no está implementada; aprueba primero la fase anterior.")
 

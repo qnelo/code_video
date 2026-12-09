@@ -1,0 +1,202 @@
+{
+  "fase": 4,
+  "timestamp_utc": "2026-12-09T03:04:11+00:00",
+  "blender_version": "5.0.1",
+  "status": "FAIL",
+  "resumen": {
+    "total_checks": 21,
+    "passed": 6,
+    "failed": 15,
+    "checks_fallados": [
+      "regresion_gate1_osea.limites_rotacion_existentes",
+      "regresion_gate1_osea.cumplimiento_rom_poses",
+      "regresion_gate1_osea.dislocacion_y_error_ik",
+      "regresion_gate1_osea.estabilidad_pole_targets",
+      "regresion_gate1_osea.banda_deslizamiento_escapular",
+      "regresion_gate1_osea.seguimiento_rotula",
+      "regresion_gate1_osea.continuidad_angular_rom",
+      "regresion_gate1_osea.estabilidad_esternon",
+      "regresion_gate2_muscular.volumen_muscular_individual",
+      "regresion_gate2_muscular.deriva_anclaje_origen_insercion",
+      "regresion_gate2_muscular.anti_bowstringing",
+      "regresion_gate2_muscular.penetracion_musculo_hueso",
+      "piel_y_deformacion.estiramiento_y_compresion_aristas",
+      "piel_y_deformacion.protrusion_interna_sobre_piel",
+      "piel_y_deformacion.eficacia_skin_slide_y_psd"
+    ]
+  },
+  "metricas": {
+    "ciclos_dependencia": {
+      "valor": 0,
+      "umbral": "== 0",
+      "pass": true,
+      "detalle": "0 ciclos en depsgraph verificado (fd1+fd2)"
+    },
+    "regresion_gate1_osea": {
+      "rigidez_osea": {
+        "valor": 2.6e-05,
+        "umbral": "< 1e-3",
+        "pass": true,
+        "detalle": "peor=14_caminata_paso/carpus.R: 0.00003"
+      },
+      "limites_rotacion_existentes": {
+        "valor": 14,
+        "umbral": "== 0 faltantes",
+        "pass": false,
+        "detalle": "faltan LIMIT_ROTATION en: humerus.L, humerus.R, forearm.L, forearm.R, carpus.L, carpus.R, thigh.L, thigh.R, shin.L, shin.R, hock.L, hock.R, spine_lumbar_1, spine_thoracic_1"
+      },
+      "cumplimiento_rom_poses": {
+        "valor": 66.35,
+        "umbral": "<= 3.0 deg",
+        "pass": false,
+        "detalle": "04_esfinge_pan/carpus.L desv. lateral Z=95.7° (>35°); 04_esfinge_pan/carpus.R desv. lateral Z=95.7° (>35°); 06_durmiendo_enroscado/thigh.L=28.2° (ROM 33-164°); 06_durmiendo_enroscado/thigh.R=28.2° (ROM 33-164°); 06_durmiendo_enroscado/carpus.L desv. lateral Z=101.3° (>35°)"
+      },
+      "dislocacion_y_error_ik": {
+        "valor": {
+          "bisagra_mm": 31.23,
+          "esferica_mm": 0.0
+        },
+        "umbral": "<= 2.0 mm bisagra / <= 3.5 mm esferica",
+        "pass": false,
+        "detalle": "08_estiramiento_delantero/IK_wrist.L: 31.23 mm; 08_estiramiento_delantero/IK_wrist.R: 31.23 mm; 11_salto_carga/IK_hock.L: 3.25 mm; 11_salto_carga/IK_hock.R: 3.25 mm"
+      },
+      "estabilidad_pole_targets": {
+        "valor": 80.01,
+        "umbral": "<= 5.0 mm (rot +20 deg paw)",
+        "pass": false,
+        "detalle": "pole_knee.L salta 80.0 mm al rotar ik_paw_back.L +20 deg; pole_elbow.L salta 55.2 mm al rotar ik_paw_front.L +20 deg"
+      },
+      "banda_deslizamiento_escapular": {
+        "valor": {
+          "overlap_caras": 177,
+          "min_dist_mm": -12.87,
+          "max_med_mm": 49.97
+        },
+        "umbral": "0 caras solape, min >= 0 mm, med <= 10 mm",
+        "pass": false,
+        "detalle": "00_reposo/scapula.L: ov=86f, min=-7.2mm, med=9.2mm; 00_reposo/scapula.R: ov=86f, min=-7.2mm, med=9.2mm; 02_sentado_clasico/scapula.L: ov=102f, min=-9.5mm, med=4.7mm; 02_sentado_clasico/scapula.R: ov=102f, min=-9.5mm, med=4.6mm"
+      },
+      "seguimiento_rotula": {
+        "valor": 4.88,
+        "umbral": "<= 3.5 mm",
+        "pass": false,
+        "detalle": "peor=12_salto_vuelo (.R: 15.2 vs 20.0 mm)"
+      },
+      "continuidad_angular_rom": {
+        "valor": {
+          "rom_max_deg": 15.49,
+          "transicion_max_deg": 21.22
+        },
+        "umbral": "<= 20.0 deg/paso",
+        "pass": false,
+        "detalle": "ROM: ROM/hombro_escapula t=1.0 forearm.L: 15.5° | Trans: Trans/salto_vuelo->caminata t=0.75 forearm.L: 21.2°"
+      },
+      "estabilidad_esternon": {
+        "valor": 18.28,
+        "umbral": "<= 3.0 mm",
+        "pass": false,
+        "detalle": "peor=13_arco_defensivo (spine_thoracic_2<->spine_thoracic_1: 18.3 mm)"
+      }
+    },
+    "regresion_gate2_muscular": {
+      "volumen_muscular_total": {
+        "valor": {
+          "min": 0.961,
+          "max": 1.04,
+          "n_islas": 56
+        },
+        "umbral": "[0.88x, 1.12x]",
+        "pass": true,
+        "detalle": "Rango total [0.961x, 1.040x] sobre 56 músculos"
+      },
+      "volumen_muscular_individual": {
+        "valor": {
+          "min": 0.641,
+          "max": 1.981,
+          "n_fuera": 16
+        },
+        "umbral": "[0.80x, 1.25x] por músculo",
+        "pass": false,
+        "detalle": "peor=13_arco_defensivo/banda_rectus.L=0.64x; fuera=02_sentado_clasico/m_pectoralis.L=1.32x, 02_sentado_clasico/m_pectoralis.R=1.32x, 06_durmiendo_enroscado/banda_obliquus.L=0.69x, 06_durmiendo_enroscado/banda_obliquus.R=1.27x"
+      },
+      "caras_invertidas_musculos": {
+        "valor": 0,
+        "umbral": "== 0",
+        "pass": true,
+        "detalle": "0 inversiones volumétricas"
+      },
+      "deriva_anclaje_origen_insercion": {
+        "valor": 13.6,
+        "umbral": "<= 3.0 mm",
+        "pass": false,
+        "detalle": "peor=14_caminata_paso/m_temporalis.L ins (13.6 mm)"
+      },
+      "anti_bowstringing": {
+        "valor": 42.14,
+        "umbral": "<= 8.0 mm",
+        "pass": false,
+        "detalle": "peor=11_salto_carga/m_biceps_femoris.R (5.4 vs 47.5 mm)"
+      },
+      "penetracion_musculo_hueso": {
+        "valor": {
+          "pct_verts": 15.94,
+          "prof_max_mm": 16.43
+        },
+        "umbral": "< 2.5% verts y <= 2.5 mm",
+        "pass": false,
+        "detalle": "14_caminata_paso: 9.25% verts, prof=16.43 mm"
+      }
+    },
+    "regresion_gate3_facial": {
+      "aislamiento_craneo_ead": {
+        "valor": 0.0,
+        "umbral": "< 0.01 mm",
+        "pass": true,
+        "detalle": "desv_max=0.000000 mm"
+      }
+    },
+    "piel_y_deformacion": {
+      "topologia_y_piso": {
+        "valor": {
+          "no_manifold": 0,
+          "sueltos": 0,
+          "z_min_mm": 2.0
+        },
+        "umbral": "0 no_manifold, 0 sueltos, z_min >= -2.0 mm",
+        "pass": true,
+        "detalle": "13_arco_defensivo: 2.00 mm"
+      },
+      "estiramiento_y_compresion_aristas": {
+        "valor": {
+          "p01": 0.548,
+          "p99_normal": 3.033,
+          "p99_salto_vuelo": 2.715,
+          "max": 8.849
+        },
+        "umbral": "p01 >= 0.30x, p99 <= 1.85x (2.35x salto), max <= 4.0x",
+        "pass": false,
+        "detalle": "02_sentado_clasico: p01=0.64x, p99=2.03x, max=5.06x; 06_durmiendo_enroscado: p01=0.62x, p99=2.05x, max=4.83x; 08_estiramiento_delantero: p01=0.79x, p99=2.23x, max=5.34x; 11_salto_carga: p01=0.65x, p99=1.58x, max=4.59x"
+      },
+      "protrusion_interna_sobre_piel": {
+        "valor": {
+          "esqueleto_verts_fuera": 1297,
+          "musculos_pct_fuera": 29.97,
+          "musculos_max_mm": 38.72
+        },
+        "umbral": "0 esqueleto; < 0.5% y <= 1.5 mm musculos",
+        "pass": false,
+        "detalle": "esq: 08_estiramiento_delantero: 1297 verts (max 24.5 mm) | mus: 12_salto_vuelo: 29.22% (2359/8072), max 38.7 mm"
+      },
+      "eficacia_skin_slide_y_psd": {
+        "valor": {
+          "PSD_sit_groin_sentado": 0.0,
+          "PSD_sit_groin_salto_vuelo": 1.0,
+          "skin_slide_delta_p95_mm": 0.33
+        },
+        "umbral": "PSD > 0.3 sentado / == 0.0 salto; SkinSlide p95 in [0.8, 15.0] mm",
+        "pass": false,
+        "detalle": "PSD sentado=0.0, salto=1.0; SkinSlide p95=0.33 mm"
+      }
+    }
+  }
+}

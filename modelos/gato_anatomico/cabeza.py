@@ -96,7 +96,7 @@ def labio_z(p: Vector) -> float:
 # ================================================================================================
 # 1. ENVOLVENTE CRANEOFACIAL BASE + ÓRBITAS + NARINAS 3D + BOCA COSIDA
 # ================================================================================================
-def _construir_base_craneo(bm: bmesh.types.BMesh):
+def _construir_base_craneo(bm: bmesh.types.BMesh, cerrar_cuello: bool = True):
     """Construye la media cabeza (+X) desde el cuello alto (C3) hasta la punta del hocico."""
     # Estaciones diseñadas sobre las medidas exactas de A.CRANEO (occiput y=-0.205 -> trufa y=-0.293)
     # (nombre, centro, tangente, rx, rz_top, rz_bot, exp_t, exp_b, pinch_jaw)
@@ -149,20 +149,22 @@ def _construir_base_craneo(bm: bmesh.types.BMesh):
     for i in range(0, N_SEG_CAB, 2):
         bm.faces.new((inner[i], inner[i + 1], inner[i + 2], punta_v))
 
-    # Cerrar cuello base suavemente (en Fase 4 se funde con el tronco; en Fase 3 da un busto limpio!)
-    c_cuello = Vector((0.0, -0.180, 0.242))
-    r0 = anillos[0]
-    inner_c = []
-    for i, v in enumerate(r0):
-        p = v.co.lerp(c_cuello, 0.55)
-        if i == 0 or i == N_SEG_CAB:
-            p.x = 0.0
-        inner_c.append(bm.verts.new(p))
-    for i in range(N_SEG_CAB):
-        bm.faces.new((r0[i + 1], r0[i], inner_c[i], inner_c[i + 1]))
-    cuello_v = bm.verts.new(c_cuello)
-    for i in range(0, N_SEG_CAB, 2):
-        bm.faces.new((inner_c[i + 2], inner_c[i + 1], inner_c[i], cuello_v))
+    # Cerrar cuello base suavemente solo cuando la cabeza se construye aislada (Fase 3);
+    # en Fase 4 (`cerrar_cuello=False`) `anillos[0]` se cose sin costura al tronco!
+    if cerrar_cuello:
+        c_cuello = Vector((0.0, -0.180, 0.242))
+        r0 = anillos[0]
+        inner_c = []
+        for i, v in enumerate(r0):
+            p = v.co.lerp(c_cuello, 0.55)
+            if i == 0 or i == N_SEG_CAB:
+                p.x = 0.0
+            inner_c.append(bm.verts.new(p))
+        for i in range(N_SEG_CAB):
+            bm.faces.new((r0[i + 1], r0[i], inner_c[i], inner_c[i + 1]))
+        cuello_v = bm.verts.new(c_cuello)
+        for i in range(0, N_SEG_CAB, 2):
+            bm.faces.new((inner_c[i + 2], inner_c[i + 1], inner_c[i], cuello_v))
 
     return anillos, idx
 
@@ -393,22 +395,32 @@ def _esculpir_narinas_3d(obj: bpy.types.Object):
                     e[capa_pliegue] = 0.72
 
         # Extruir 2 anillos hacia adentro-atrás-arriba formando la cavidad nasal real (material 6)
+        # Eliminar las caras base originales tras extruir para evitar tapas internas no-manifold!
         caras_actuales = list(semillas)
         for dx, dy, dz, esc in (
             (-signo * 0.0004, 0.0028, 0.0005, 0.86),
             (-signo * 0.0006, 0.0040, 0.0010, 0.52),
         ):
-            ret = bmesh.ops.extrude_face_region(bm, geom=caras_actuales)
+            viejas = [f for f in caras_actuales if f.is_valid]
+            ret = bmesh.ops.extrude_face_region(bm, geom=viejas)
             verts_ext = [g for g in ret["geom"] if isinstance(g, bmesh.types.BMVert)]
             caras_ext = [g for g in ret["geom"] if isinstance(g, bmesh.types.BMFace)]
-            ctr = sum((v.co for v in verts_ext), Vector()) / max(1, len(verts_ext))
+            bmesh.ops.delete(bm, geom=viejas, context="FACES_ONLY")
+            aristas_sueltas = [e for e in bm.edges if len(e.link_faces) == 0]
+            if aristas_sueltas:
+                bmesh.ops.delete(bm, geom=aristas_sueltas, context="EDGES")
+            ctr = sum((v.co for v in verts_ext if v.is_valid), Vector()) / max(1, sum(1 for v in verts_ext if v.is_valid))
             for v in verts_ext:
-                v.co = ctr + (v.co - ctr) * esc + Vector((dx, dy, dz))
+                if v.is_valid:
+                    v.co = ctr + (v.co - ctr) * esc + Vector((dx, dy, dz))
             for f in caras_ext:
-                f.material_index = 6
+                if f.is_valid:
+                    f.material_index = 6
             for v in verts_ext:
+                if not v.is_valid:
+                    continue
                 for f in v.link_faces:
-                    if f not in res_in["faces"]:
+                    if f.is_valid and f not in res_in["faces"]:
                         f.material_index = 6
             caras_actuales = [f for f in caras_ext if f.is_valid]
 
@@ -1109,6 +1121,38 @@ def _crear_vibrisas(coleccion, mat_vibrisa) -> tuple[bpy.types.Object, list]:
     obj = bpy.data.objects.new("Vibrisas_Hero", mesh)
     coleccion.objects.link(obj)
     return obj, meta_idx
+
+
+def construir_media_cabeza_en_bmesh(bm: bmesh.types.BMesh) -> tuple[list, dict]:
+    """Inserta la media cabeza (+X) con el anillo de cuello abierto para coserla al tronco en Fase 4."""
+    anillos, idx = _construir_base_craneo(bm, cerrar_cuello=False)
+    meta_parpados = _esculpir_orbita_y_parpados(bm, anillos, idx)
+    _esculpir_anatomia_facial(bm)
+    return anillos[0], meta_parpados
+
+
+def construir_accesorios_cabeza(coleccion: bpy.types.Collection, encia: dict, materiales: dict) -> dict:
+    """Construye orejas aisladas, ojos, nictitantes, 30 dientes, lengua y vibrisas para cabeza o cuerpo."""
+    oreja_l, meta_oreja_l = _construir_oreja_hero(coleccion,  1, ".L", materiales["cabeza"])
+    oreja_r, meta_oreja_r = _construir_oreja_hero(coleccion, -1, ".R", materiales["cabeza"])
+    ojos = _crear_ojos_y_nictitantes(coleccion, materiales["ojo"], materiales["nictitante"])
+    boca = _crear_boca_interna(coleccion, encia, materiales["diente"], materiales["lengua"])
+    vibrisas, meta_vibrisas = _crear_vibrisas(coleccion, materiales["vibrisa"])
+    return {
+        "oreja_l":       oreja_l,
+        "oreja_r":       oreja_r,
+        "meta_oreja_l":  meta_oreja_l,
+        "meta_oreja_r":  meta_oreja_r,
+        "ojo_l":         ojos["ojo.L"],
+        "ojo_r":         ojos["ojo.R"],
+        "nict_l":        ojos["nict.L"],
+        "nict_r":        ojos["nict.R"],
+        "lengua":        boca["lengua"],
+        "dientes_sup":   boca["dientes_sup"],
+        "dientes_inf":   boca["dientes_inf"],
+        "vibrisas":      vibrisas,
+        "meta_vibrisas": meta_vibrisas,
+    }
 
 
 # ================================================================================================

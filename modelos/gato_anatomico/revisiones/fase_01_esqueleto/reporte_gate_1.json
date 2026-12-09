@@ -1,0 +1,86 @@
+{
+  "fase": 1,
+  "timestamp_utc": "2026-12-09T03:36:25+00:00",
+  "blender_version": "5.0.1",
+  "status": "PASS",
+  "resumen": {
+    "total_checks": 10,
+    "passed": 10,
+    "failed": 0,
+    "checks_fallados": []
+  },
+  "metricas": {
+    "ciclos_dependencia": {
+      "valor": 0,
+      "umbral": "== 0",
+      "pass": true,
+      "detalle": "0 ciclos en depsgraph verificado (fd1+fd2)"
+    },
+    "cinematica_osea": {
+      "rigidez_osea": {
+        "valor": 5.4e-05,
+        "umbral": "< 1e-3",
+        "pass": true,
+        "detalle": "peor=10_acecho_agazapado/forearm_twist.L: 0.00005"
+      },
+      "limites_rotacion_existentes": {
+        "valor": 0,
+        "umbral": "== 0 faltantes",
+        "pass": true,
+        "detalle": "Todos presentes"
+      },
+      "cumplimiento_rom_poses": {
+        "valor": 0.0,
+        "umbral": "<= 3.0 deg",
+        "pass": true,
+        "detalle": "Todas dentro de A.ROM_ARTICULAR_DEG ± 3°"
+      },
+      "dislocacion_y_error_ik": {
+        "valor": {
+          "bisagra_mm": 0.0,
+          "esferica_mm": 0.0
+        },
+        "umbral": "<= 2.0 mm bisagra / <= 3.5 mm esferica",
+        "pass": true,
+        "detalle": "Sin dislocación ni error IK"
+      },
+      "estabilidad_pole_targets": {
+        "valor": 0.0,
+        "umbral": "<= 5.0 mm (rot +20 deg paw)",
+        "pass": true,
+        "detalle": "Pole targets desacoplados de rotación de pata"
+      },
+      "banda_deslizamiento_escapular": {
+        "valor": {
+          "overlap_caras": 0,
+          "min_dist_mm": 0.83,
+          "max_med_mm": 9.69
+        },
+        "umbral": "0 caras solape, min >= 0 mm, med <= 10 mm",
+        "pass": true,
+        "detalle": "Deslizamiento escapular en banda"
+      },
+      "seguimiento_rotula": {
+        "valor": 2.01,
+        "umbral": "<= 3.5 mm",
+        "pass": true,
+        "detalle": "peor=ROM_rodilla_t=1.0 (.L: 18.0 vs 20.0 mm)"
+      },
+      "continuidad_angular_rom": {
+        "valor": {
+          "rom_max_deg": 15.48,
+          "transicion_max_deg": 10.85
+        },
+        "umbral": "<= 20.0 deg/paso",
+        "pass": true,
+        "detalle": "ROM: ROM/hombro_escapula t=0.5 forearm.L: 15.5° | Trans: Trans/acecho->salto_vuelo t=0.52 hock.L: 10.9°"
+      },
+      "estabilidad_esternon": {
+        "valor": 0.0,
+        "umbral": "<= 3.0 mm",
+        "pass": true,
+        "detalle": "Continuidad esternal OK"
+      }
+    }
+  }
+}

@@ -589,8 +589,9 @@ def _construir_pelvis(coleccion, mats, segs_columna: dict) -> bpy.types.Object:
     return _finalizar_objeto(bm, "Hueso_Pelvis", coleccion, mats)
 
 
-def _construir_escapula(coleccion, mats, signo: int, suf: str) -> bpy.types.Object:
-    """Escápula felina triangular con hoja plana, espina prominente, acromion y clavícula flotante."""
+def _construir_escapula(coleccion, mats, signo: int, suf: str,
+                        bvh_costillas=None) -> bpy.types.Object:
+    """Escápula felina triangular con fosa subescapular cóncava adaptada al tórax, espina y acromion."""
     bm = bmesh.new()
     P = A.lado(A.PATA_DEL_L, signo)
 
@@ -604,39 +605,83 @@ def _construir_escapula(coleccion, mats, signo: int, suf: str) -> bpy.types.Obje
     if lat.x * signo < 0:
         lat = -lat
 
-    # 1. Hoja triangular aplanada (angosta en cuello glenoideo, ancha y redondeada arriba en la cruz)
+    # 1. Hoja triangular aplanada (15 anillos densos para ceñir con precisión las costillas sin cuerdas secantes)
     est_hoja = []
     # (fraccion_largo, semiespesor_lat, semiancho_craneo_caudal)
-    perfil_hoja = [
-        (0.00, 0.0068, 0.0075),  # cavidad glenoidea
-        (0.14, 0.0046, 0.0082),  # cuello escapular
-        (0.35, 0.0034, 0.0145),
-        (0.62, 0.0028, 0.0205),
-        (0.84, 0.0026, 0.0220),  # borde dorsal ancho
-        (0.96, 0.0022, 0.0170),
-        (1.00, 0.0016, 0.0100),
+    perfil_ctrl = [
+        (0.00, 0.0048, 0.0062),  # cavidad glenoidea
+        (0.14, 0.0030, 0.0072),  # cuello escapular
+        (0.32, 0.0022, 0.0124),
+        (0.50, 0.0020, 0.0162),
+        (0.68, 0.0019, 0.0178),
+        (0.84, 0.0018, 0.0172),  # borde dorsal ancho
+        (0.95, 0.0016, 0.0132),
+        (1.00, 0.0012, 0.0078),
     ]
+    # Submuestrear suavemente a 15 estaciones para que ninguna cara larga corte una costilla curva
+    perfil_hoja = []
+    for k_i in range(len(perfil_ctrl) - 1):
+        t0, rl0, ra0 = perfil_ctrl[k_i]
+        t1, rl1, ra1 = perfil_ctrl[k_i + 1]
+        perfil_hoja.append((t0, rl0, ra0))
+        perfil_hoja.append((0.5 * (t0 + t1), 0.5 * (rl0 + rl1), 0.5 * (ra0 + ra1)))
+    perfil_hoja.append(perfil_ctrl[-1])
     for t, rl, ra in perfil_hoja:
-        c = P["shoulder"].lerp(P["scapula_dorsal"], t) + ant_post * (0.002 * math.sin(math.pi * t))
+        c = P["shoulder"].lerp(P["scapula_dorsal"], t) + ant_post * (0.0015 * math.sin(math.pi * t))
         est_hoja.append((c, rl, ra))
-    _tubo_perfil(bm, est_hoja, segs=12, mat_idx=0, up_hint=ant_post)
+    _tubo_perfil(bm, est_hoja, segs=14, mat_idx=0, up_hint=ant_post)
 
     # 2. Espina escapular prominente (cresta lateral que sobresale hacia afuera y termina en acromion!)
     est_espina = []
-    for t, h_lat, r_a in ((0.06, 0.0095, 0.0026), (0.28, 0.0082, 0.0022),
-                          (0.60, 0.0070, 0.0020), (0.92, 0.0038, 0.0018)):
+    for t, h_lat, r_a in ((0.06, 0.0044, 0.0019), (0.30, 0.0040, 0.0016),
+                          (0.62, 0.0034, 0.0014), (0.90, 0.0019, 0.0012)):
         c = P["shoulder"].lerp(P["scapula_dorsal"], t) + lat * h_lat
-        est_espina.append((c, 0.0018, r_a))
-    _tubo_perfil(bm, est_espina, segs=8, mat_idx=0, up_hint=ant_post)
+        est_espina.append((c, 0.0012, r_a))
+    _tubo_perfil(bm, est_espina, segs=6, mat_idx=0, up_hint=ant_post)
     # Acromion saliente (hito palpable lateral del hombro)
-    _esfera_elipsoide(bm, P["acromion"], 0.0042, 0.0046, 0.0038, mat_idx=0, subdiv=1)
+    _esfera_elipsoide(bm, P["acromion"], 0.0028, 0.0032, 0.0026, mat_idx=0, subdiv=1)
 
-    # 3. Clavícula vestigial flotante (pequeña varilla curva delante del hombro)
+    # 3. Contorneado anatómico de la fosa subescapular: ningún vértice ni cara invade el elipsoide
+    #    torácico ni roza las costillas 2-5 en reposo (holgura limpia de ~3.2 mm en la cara medial).
+    c_el = A.TORAX_ELIPSOIDE["centro"]
+    r_el = A.TORAX_ELIPSOIDE["radios"]
+    rn_objetivo = 1.032
+    for v in bm.verts:
+        dy_n = (v.co.y - c_el.y) / r_el.y
+        dz_n = (v.co.z - c_el.z) / r_el.z
+        dx_n = (v.co.x - c_el.x) / r_el.x
+        rn2 = dx_n * dx_n + dy_n * dy_n + dz_n * dz_n
+        if rn2 < rn_objetivo * rn_objetivo:
+            rem = rn_objetivo * rn_objetivo - dy_n * dy_n - dz_n * dz_n
+            if rem > 0.0:
+                x_req = c_el.x + signo * r_el.x * math.sqrt(rem)
+                if signo > 0:
+                    v.co.x = max(v.co.x, x_req)
+                else:
+                    v.co.x = min(v.co.x, x_req)
+
+    # Refinamiento exacto contra la malla real de costillas (despega vértices y centros de cara)
+    if bvh_costillas is not None:
+        margen = 0.0034
+        for _ in range(4):
+            for v in bm.verts:
+                loc, _, _, d = bvh_costillas.find_nearest(v.co)
+                if loc is None:
+                    continue
+                if d < margen or (signo * (v.co.x - loc.x) < margen and abs(v.co.y - loc.y) < 0.010 and abs(v.co.z - loc.z) < 0.010):
+                    v.co.x = signo * max(abs(v.co.x), abs(loc.x) + margen)
+
+    return _finalizar_objeto(bm, f"Hueso_Escapula{suf}", coleccion, mats)
+
+
+def _construir_clavicula(coleccion, mats, signo: int, suf: str) -> bpy.types.Object:
+    """Clavícula vestigial flotante felina (malla independiente colgada de `clavicle.L/.R`)."""
+    bm = bmesh.new()
+    P = A.lado(A.PATA_DEL_L, signo)
     p_c0, p_c1 = P["clavicle_med"], P["clavicle_lat"]
     _hueso_largo(bm, p_c0, p_c1, 0.0014, 0.0012, 0.0014,
                  curva=Vector((0, -0.0025, 0.001)), segs=8, mat_idx=0)
-
-    return _finalizar_objeto(bm, f"Hueso_Escapula{suf}", coleccion, mats)
+    return _finalizar_objeto(bm, f"Hueso_Clavicula{suf}", coleccion, mats)
 
 
 def _construir_pata_delantera(coleccion, mats, signo: int, suf: str) -> dict[str, bpy.types.Object]:
@@ -712,10 +757,14 @@ def _construir_pata_trasera(coleccion, mats, signo: int, suf: str) -> dict[str, 
     f_prox = H["hip"].lerp(H["trochanter"], 0.72)
     _hueso_largo(bm_t, f_prox, H["knee"], r_prox=0.0066, r_mid=0.0056, r_dist=0.0076,
                  curva=Vector((signo * 0.001, -0.0038, 0.0)), aplanamiento=0.95, segs=12, mat_idx=0)
-    # Cóndilos distales del fémur y rótula anterior
+    # Cóndilos distales del fémur (rótula separada a su propio hueso/malla `Hueso_Rotula`)
     _esfera_elipsoide(bm_t, H["knee"], 0.0078, 0.0074, 0.0068, mat_idx=0, subdiv=2)
-    _esfera_elipsoide(bm_t, H["patella"], 0.0038, 0.0028, 0.0050, mat_idx=0, subdiv=2)
     out[f"thigh{suf}"] = _finalizar_objeto(bm_t, f"Hueso_Femur{suf}", coleccion, mats)
+
+    # 1b. Rótula sesamoidea separada (guiada en arco troclear por `patella.L/.R`)
+    bm_pat = bmesh.new()
+    _esfera_elipsoide(bm_pat, H["patella"], 0.0038, 0.0028, 0.0052, mat_idx=0, subdiv=2)
+    out[f"patella{suf}"] = _finalizar_objeto(bm_pat, f"Hueso_Rotula{suf}", coleccion, mats)
 
     # 2. Tibia (robusta con cresta tibial anterior) + Fíbula (fina lateral)
     bm_s = bmesh.new()
@@ -843,23 +892,74 @@ def construir_esqueleto(coleccion: bpy.types.Collection,
         h = _hueso_mas_cercano(p, segs_cer)
         _agregar_vertebra(_bm_de(h), p, tang, "cervical", i)
 
-    # Torácicas T1..T13 + 13 pares de costillas -> spine_thoracic_1..5
+    # Torácicas T1..T13 (vértebras rígidas por segmento `spine_thoracic_1..5`)
     segs_tor = {k: v for k, v in segs.items() if k.startswith("spine_thoracic_")}
     for i, p in enumerate(A.VERTEBRAS_TORACICAS):
         tang = (A.VERTEBRAS_TORACICAS[max(0, i - 1)] - A.VERTEBRAS_TORACICAS[min(12, i + 1)]).normalized()
-        h = _hueso_mas_cercano(p, segs_tor)
-        bm_t = _bm_de(h)
-        _agregar_vertebra(bm_t, p, tang, "thoracic", i)
+        # Costilla 2 / T2 coherente con `spine_thoracic_5` (junto al manubrio)
+        h = "spine_thoracic_5" if i <= 1 else _hueso_mas_cercano(p, segs_tor)
+        _agregar_vertebra(_bm_de(h), p, tang, "thoracic", i)
+
+    # Caja torácica continua (13 pares de costillas + cartílagos) y Esternón continuo con
+    # skinning suave multi-hueso sobre `spine_thoracic_1..5` (elimina escalones esternales de 18 mm
+    # y desprendimiento del cartílago de Costilla 2 en `13_arco_defensivo` y `08_estiramiento`).
+    centros_tor = {k: 0.5 * (a.y + b.y) for k, (a, b) in segs_tor.items()}
+
+    def _pesos_toracicos_y(y_val: float, sigma: float = 0.032) -> dict[str, float]:
+        raw = {k: math.exp(-0.5 * ((y_val - yc) / sigma) ** 2) for k, yc in centros_tor.items()}
+        tot = sum(raw.values()) or 1.0
+        return {k: w / tot for k, w in raw.items() if w / tot > 0.01}
+
+    # Esternón continuo (`Hueso_Esternon`): manubrio + 8 esternebras + xifoides en una sola malla
+    bm_est = bmesh.new()
+    pts_est = A._muestrear_tramo([A.ESTERNON["manubrium"], A.ESTERNON["mid"], A.ESTERNON["xiphoid"]], 17)
+    est_perfiles = []
+    for idx_e, pe in enumerate(pts_est):
+        u_e = idx_e / (len(pts_est) - 1)
+        # Ligero abultamiento en cada unión esternebral + manubrio algo más robusto
+        onda = 1.0 + 0.14 * math.cos(2.0 * math.pi * (u_e * 8.0))
+        r_base = 0.0034 if idx_e <= 1 else (0.0028 if idx_e < len(pts_est) - 1 else 0.0022)
+        est_perfiles.append((pe, r_base * 1.28 * onda, r_base * onda))
+    _tubo_perfil(bm_est, est_perfiles, segs=10, mat_idx=0, up_hint=Vector((0, 0, 1)))
+    obj_esternon = _finalizar_objeto(bm_est, "Hueso_Esternon", coleccion, materiales)
+    vgs_est = {k: obj_esternon.vertex_groups.new(name=k) for k in sorted(segs_tor.keys())}
+    for v in obj_esternon.data.vertices:
+        pesos = _pesos_toracicos_y(v.co.y, sigma=0.034)
+        for k, w in pesos.items():
+            vgs_est[k].add([v.index], w, "REPLACE")
+    obj_esternon["esqueleto_armature_skin"] = True
+    registrar("spine_thoracic_3", obj_esternon)
+
+    # 13 pares de costillas + cartílagos (`Hueso_Costillas`) con anclaje vertebral exacto en dorsal
+    # y transición suave hacia los pesos esternales en ventral/cartílago
+    bm_cost = bmesh.new()
+    meta_verts_cost: list[tuple[str, float, float]] = []  # (h_vert, z_dorsal, z_ventral) por vértice
+    for i, p in enumerate(A.VERTEBRAS_TORACICAS):
+        h_vert = "spine_thoracic_5" if i <= 1 else _hueso_mas_cercano(p, segs_tor)
         par, rx, z_v, es_est, dy_v = A.COSTILLAS_PERFIL[i]
         for signo in (1, -1):
-            _agregar_costilla(bm_t, par, rx, z_v, es_est, dy_v, p, signo)
-
-    # Esternón segmentado (8 esternebras + manubrio + xifoides) asignado al segmento torácico correspondiente
-    pts_est = A._muestrear_tramo([A.ESTERNON["manubrium"], A.ESTERNON["mid"], A.ESTERNON["xiphoid"]], 9)
-    for p0, p1 in zip(pts_est, pts_est[1:]):
-        pm = (p0 + p1) * 0.5
-        h = _hueso_mas_cercano(Vector((0.0, pm.y, 0.235)), segs_tor)
-        _hueso_largo(_bm_de(h), p0, p1, 0.0036, 0.0028, 0.0036, aplanamiento=1.25, segs=8, mat_idx=0)
+            n_prev = len(bm_cost.verts)
+            _agregar_costilla(bm_cost, par, rx, z_v, es_est, dy_v, p, signo)
+            n_new = len(bm_cost.verts) - n_prev
+            meta_verts_cost.extend([(h_vert, p.z, z_v)] * n_new)
+    obj_costillas = _finalizar_objeto(bm_cost, "Hueso_Costillas", coleccion, materiales)
+    vgs_cost = {k: obj_costillas.vertex_groups.new(name=k) for k in sorted(segs_tor.keys())}
+    for v in obj_costillas.data.vertices:
+        h_vert, z_d, z_v = meta_verts_cost[v.index]
+        # alpha = 0 en cabeza costal dorsal (rígida en su vértebra), -> 1 en cartílago esternal
+        denom = max(z_d - z_v, 0.015)
+        alpha_v = max(0.0, min(1.0, (z_d - v.co.z) / denom))
+        # Blend suave cuadrático para preservar rigidez en el arco costal dorsal/lateral
+        blend = alpha_v * alpha_v
+        pesos_y = _pesos_toracicos_y(v.co.y, sigma=0.034)
+        combinado: dict[str, float] = {k: w * blend for k, w in pesos_y.items()}
+        combinado[h_vert] = combinado.get(h_vert, 0.0) + (1.0 - blend)
+        tot_w = sum(combinado.values()) or 1.0
+        for k, w in combinado.items():
+            if w / tot_w > 0.01:
+                vgs_cost[k].add([v.index], w / tot_w, "REPLACE")
+    obj_costillas["esqueleto_armature_skin"] = True
+    registrar("spine_thoracic_3", obj_costillas)
 
     # Lumbares L1..L7 -> spine_lumbar_1..4
     segs_lum = {k: v for k, v in segs.items() if k.startswith("spine_lumbar_")}
@@ -880,9 +980,15 @@ def construir_esqueleto(coleccion: bpy.types.Collection,
     for h, bm_s in bms_espina.items():
         registrar(h, _finalizar_objeto(bm_s, f"Hueso_{h}", coleccion, materiales))
 
-    # 4. Escápulas y extremidades bilaterales
+    # 4. Escápulas, clavículas y extremidades bilaterales
+    from mathutils.bvhtree import BVHTree
+    bvh_cost = BVHTree.FromPolygons(
+        [v.co.copy() for v in obj_costillas.data.vertices],
+        [tuple(p.vertices) for p in obj_costillas.data.polygons],
+    )
     for suf, signo in ((".L", 1), (".R", -1)):
-        registrar(f"scapula{suf}", _construir_escapula(coleccion, materiales, signo, suf))
+        registrar(f"scapula{suf}", _construir_escapula(coleccion, materiales, signo, suf, bvh_costillas=bvh_cost))
+        registrar(f"clavicle{suf}", _construir_clavicula(coleccion, materiales, signo, suf))
         for h, obj in _construir_pata_delantera(coleccion, materiales, signo, suf).items():
             registrar(h, obj)
         for h, obj in _construir_pata_trasera(coleccion, materiales, signo, suf).items():
