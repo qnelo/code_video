@@ -32,6 +32,7 @@ from modelos.gato_anatomico import anatomia as A  # noqa: E402
 from modelos.gato_anatomico import cabeza as C  # noqa: E402
 from modelos.gato_anatomico import deformacion as D  # noqa: E402
 from modelos.gato_anatomico import esqueleto as E  # noqa: E402
+from modelos.gato_anatomico import mecanicas as MEC  # noqa: E402
 from modelos.gato_anatomico import musculos as M  # noqa: E402
 from modelos.gato_anatomico import piel as PI  # noqa: E402
 from modelos.gato_anatomico import poses_esqueleto as P  # noqa: E402
@@ -1789,6 +1790,373 @@ def ejecutar_fase4(solo: str = "todo", rom: bool = False,
             )
 
 
+# ================================================================================================
+# FASE 5 · MOTOR DE MECÁNICAS FELINAS (GATE 5: HOJAS CRONOLÓGICAS + PLAYBLAST CLAY|ÉCORCHÉ + AUDITORÍA)
+# ================================================================================================
+def ejecutar_fase5(solo: str = "todo",
+                   sin_video: bool = False,
+                   strict: bool = True,
+                   bloque: str = "todos"):
+    """Construye el gato completo + valida y renderiza las 16 mecánicas felinas (4 bloques) y capa de vida."""
+    print("=" * 72)
+    print("GATE 5 · MOTOR DE MECÁNICAS FELINAS (16 COMPORTAMIENTOS EN 4 BLOQUES)")
+    print("=" * 72)
+
+    s = limpiar_escena()
+    col_rig = bpy.data.collections.new("00_Rig");           s.collection.children.link(col_rig)
+    col_esq = bpy.data.collections.new("01_Esqueleto");     s.collection.children.link(col_esq)
+    col_mus = bpy.data.collections.new("02_Musculos");      s.collection.children.link(col_mus)
+    col_aux = bpy.data.collections.new("03_Cabeza_Aux");    s.collection.children.link(col_aux)
+    col_piel = bpy.data.collections.new("04_Piel");         s.collection.children.link(col_piel)
+    col_ref = bpy.data.collections.new("99_Referencias");   s.collection.children.link(col_ref)
+
+    configurar_playblast(s, ancho=640, alto=360, muestras=3)
+    agregar_piso_grilla(col_ref)
+    for nm_p in ("Piso_Estudio", "Grilla_5cm"):
+        ob_p = bpy.data.objects.get(nm_p)
+        if ob_p is not None:
+            ob_p.scale = (2.0, 3.6, 1.0)
+            ob_p.location = (0.0, -0.75, 0.0)
+
+    # Poste rascador de referencia visual (oculto por defecto; visible solo en `afilar_vertical`)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.032, depth=0.60, location=(0.0, -0.228, 0.30))
+    rascador_ref = bpy.context.active_object
+    rascador_ref.name = "Rascador_Ref"
+    for c_old in list(rascador_ref.users_collection):
+        c_old.objects.unlink(rascador_ref)
+    col_ref.objects.link(rascador_ref)
+    rascador_ref.data.materials.append(material_matcap("Mat_Rascador_Ref", (0.70, 0.60, 0.45), especular=0.10, fresnel=0.15))
+    rascador_ref.hide_render = True
+    rascador_ref.hide_viewport = True
+
+    mats_esq = [
+        material_matcap("Mat_Hueso",     (0.92, 0.89, 0.82), especular=0.32, fresnel=0.28),
+        material_matcap("Mat_Cartilago", (0.62, 0.78, 0.85), especular=0.20, fresnel=0.25),
+        material_matcap("Mat_Diente_Esq",(0.97, 0.96, 0.93), especular=0.45, fresnel=0.18),
+        material_matcap("Mat_Ojo_Ref",   (0.42, 0.82, 0.48), especular=0.35, fresnel=0.25),
+    ]
+    mats_mus = [
+        material_musculo_fibras("Mat_Musculo"),
+        material_matcap("Mat_Tendon", (0.86, 0.83, 0.77), especular=0.38, fresnel=0.28),
+    ]
+    por_hueso = E.construir_esqueleto(col_esq, mats_esq)
+    arm = R.construir_rig_esqueleto(col_rig, por_hueso)
+    objs_esq = [o for lista in por_hueso.values() for o in lista]
+    info_mus = M.construir_musculos(col_mus, arm, mats_mus)
+    objs_ecorche = objs_esq + [info_mus["malla"]]
+
+    F.registrar_props_catfacs(arm)
+    mats_piel = {
+        "cabeza": [
+            material_piel_facial_clay("Mat_Piel_Clay"),
+            material_matcap("Mat_Trufa",        (0.76, 0.44, 0.46), especular=0.50, fresnel=0.25),
+            material_matcap("Mat_Oreja_In",     (0.86, 0.64, 0.62), especular=0.18, fresnel=0.20),
+            material_matcap("Mat_Almohadilla",  (0.32, 0.24, 0.26), especular=0.30, fresnel=0.15),
+            material_boca_mucosa("Mat_Boca_Mucosa"),
+            material_matcap("Mat_Delineado",    (0.14, 0.12, 0.12), especular=0.28, fresnel=0.15),
+            material_matcap("Mat_Narina_Int",   (0.14, 0.06, 0.07), especular=0.08, fresnel=0.04),
+        ],
+        "ojo":        material_ojo_catfacs(arm, "Mat_Ojo_Hero"),
+        "nictitante": material_matcap("Mat_Nictitante", (0.90, 0.74, 0.75), especular=0.35, fresnel=0.22),
+        "diente":     material_matcap("Mat_Diente",     (0.97, 0.96, 0.92), especular=0.45, fresnel=0.18),
+        "lengua":     material_matcap("Mat_Lengua",     (0.84, 0.42, 0.46), especular=0.35, fresnel=0.22),
+        "vibrisa":    material_matcap("Mat_Vibrisa",    (0.95, 0.95, 0.93), especular=0.20, fresnel=0.15),
+    }
+    partes = PI.construir_piel_hero(col_piel, col_aux, mats_piel, objs_ecorche=objs_ecorche)
+    piel = partes["piel"]
+    D.conectar_deformacion_completa(arm, partes, col_musculos=col_mus)
+
+    desv_craneo = F.verificar_aislamiento_craneo(arm, piel)
+    MEC.reiniciar_estado_completo(arm)
+
+    objs_vis_piel = [piel, partes["oreja_l"], partes["oreja_r"], partes["ojo_l"], partes["ojo_r"],
+                     partes["nict_l"], partes["nict_r"], partes["lengua"], partes["dientes_sup"],
+                     partes["dientes_inf"], partes["vibrisas"]]
+
+    def _modo_render(mostrar_piel: bool, mostrar_ecorche: bool):
+        for o in objs_vis_piel:
+            o.hide_render = not mostrar_piel
+        for o in objs_ecorche:
+            o.hide_render = not mostrar_ecorche
+
+    _modo_render(mostrar_piel=True, mostrar_ecorche=False)
+
+    os.makedirs(RENDER_DIR, exist_ok=True)
+    blend_out = os.path.join(RENDER_DIR, "gato_fase5_mecanicas.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=blend_out)
+    print(f"Escena guardada: {blend_out}")
+
+    cam_d = bpy.data.cameras.new("Cam_Fase5")
+    cam_d.type = "ORTHO"
+    cam_d.clip_start = 0.005
+    cam_d.clip_end = 10.0
+    cam_f5 = bpy.data.objects.new("Cam_Fase5", cam_d)
+    s.collection.objects.link(cam_f5)
+    s.camera = cam_f5
+
+    def renderizar_vista(scn, centro: Vector, direccion: Vector, escala: float,
+                         ruta: str, etiqueta: str, res=(640, 360), muestras: int = 3):
+        scn.render.resolution_x = res[0]
+        scn.render.resolution_y = res[1]
+        scn.cycles.samples = muestras
+        d = Vector(direccion).normalized()
+        cam_f5.location = centro + d * 1.6
+        cam_f5.rotation_euler = (centro - cam_f5.location).to_track_quat("-Z", "Y").to_euler()
+        cam_d.ortho_scale = escala
+        _configurar_estampa(scn, etiqueta)
+        scn.render.filepath = ruta
+        bpy.ops.render.render(write_still=True)
+        scn.render.use_stamp = False
+
+    # Especificación unificada de encuadre y fases clave para las 16 mecánicas (4 bloques temáticos)
+    # (id, bloque, titulo, fn(u), ts_6, cam_dir, esc, z_fn(info), labels_6, n_frames_video)
+    def _z_std(inf):   return inf.get("z_root", 0.0) + 0.175
+    def _z_jump(inf):  return inf.get("z_root", 0.0) * 1.25 + 0.25
+    def _z_vjump(inf): return inf.get("z_root", 0.0) * 1.32 + 0.29
+    def _z_high(inf):  return 0.28
+    def _z_vert(inf):  return 0.30
+    def _z_low(inf):   return 0.20
+    def _z_roll(inf):  return 0.15
+
+    specs_16 = [
+        # --- BLOQUE 1 · LOCOMOCIÓN Y GRANDES SALTOS ---
+        ("caminar", "locomocion", "Caminata Direct Register",
+         lambda u: MEC.mecanica_caminar(arm, fase_ciclo=u * 1.0, stride=0.22),
+         (0.00, 0.20, 0.40, 0.60, 0.80, 1.00),
+         Vector((0.88, -0.45, 0.26)), 0.78, _z_std,
+         ("0% TR apoya", "20% DR alcanza", "40% TL avanza", "60% DL alcanza", "80% TR empuja", "100% Ciclo completo"), 20),
+        ("galope", "locomocion", "Galope Rotatorio (Carrera)",
+         lambda u: MEC.mecanica_galope(arm, fase_ciclo=u * 1.0, stride=0.28),
+         (0.00, 0.18, 0.38, 0.54, 0.74, 0.92),
+         Vector((0.92, -0.36, 0.20)), 0.96, _z_std,
+         ("0% Recogida", "18% Empuje TR/TL", "38% Susp. extendida", "54% Apoyo DL/DR", "74% Recogida aerea", "92% Nuevo impulso"), 20),
+        ("saltar", "locomocion", "Salto Largo Atletico (0.82 m)",
+         lambda u: MEC.mecanica_saltar(arm, t=u, distancia=0.82, altura=0.34),
+         (0.00, 0.24, 0.40, 0.56, 0.76, 0.92),
+         Vector((0.94, -0.32, 0.18)), 1.48, _z_jump,
+         ("0% Alerta", "24% Carga profunda", "40% Impulso 24 deg", "56% Gran vuelo 0.82m", "76% Aterrizaje manos", "92% Amortig. y recup."), 24),
+        ("salto_vertical", "locomocion", "Salto Vertical Alto (0.54 m)",
+         lambda u: MEC.mecanica_salto_vertical(arm, t=u, altura=0.54, avance=0.20),
+         (0.00, 0.24, 0.42, 0.58, 0.76, 0.92),
+         Vector((0.92, -0.36, 0.16)), 1.62, _z_vjump,
+         ("0% Mira arriba", "24% Carga vertical", "42% Despegue 48 deg", "58% Apice 0.54 m", "76% Descenso manos", "92% Aterrizaje suave"), 24),
+
+        # --- BLOQUE 2 · CAZA Y SIGILO ---
+        ("acecho", "caza", "Acecho Sigiloso (Stalking)",
+         lambda u: MEC.mecanica_acecho(arm, fase_ciclo=u * 1.0, stride=0.16),
+         (0.00, 0.20, 0.40, 0.60, 0.80, 1.00),
+         Vector((0.84, -0.52, 0.24)), 0.80, _z_low,
+         ("0% Cuerpo raso", "20% Paso DR sigilo", "40% Escapula alta", "60% Paso DL sigilo", "80% Punta cola viva", "100% Ciclo acecho"), 20),
+        ("meneo_ataque", "caza", "Meneo Caderas + Emboscada",
+         lambda u: MEC.mecanica_meneo_ataque(arm, t=u, distancia=0.60, altura=0.26),
+         (0.18, 0.32, 0.50, 0.68, 0.82, 0.96),
+         Vector((0.86, -0.48, 0.24)), 1.38, _z_jump,
+         ("18% Butt wiggle izq", "32% Butt wiggle der", "50% Congelamiento", "68% Salto Pounce", "82% Clava manos", "96% Presa sujeta"), 26),
+        ("zarpazo", "caza", "Zarpazo / Batting de Caza",
+         lambda u: MEC.mecanica_zarpazo(arm, t=u, lado=-1),
+         (0.00, 0.26, 0.38, 0.62, 0.74, 0.96),
+         Vector((-0.72, -0.68, 0.28)), 0.84, _z_std,
+         ("0% Alerta", "26% Prepara gancho", "38% Zarpazo alto", "62% Abre barrido", "74% Batting lateral", "96% Regreso 4 patas"), 22),
+        ("esconderse", "caza", "Esconderse y Asomarse (Peek)",
+         lambda u: MEC.mecanica_esconderse(arm, t=u),
+         (0.00, 0.24, 0.42, 0.52, 0.64, 0.96),
+         Vector((0.68, -0.72, 0.30)), 0.78, _z_low,
+         ("0% Inicio", "24% Repliegue bajo", "42% Asoma izq (Peek)", "52% Alerta centro", "64% Escanea der", "96% Escondido bola"), 20),
+
+        # --- BLOQUE 3 · AFILADO DE GARRAS, ESTIRAMIENTO Y DESCANSO ---
+        ("afilar_vertical", "garras", "Afilado Garras Vertical",
+         lambda u: MEC.mecanica_afilar_vertical(arm, t=u),
+         (0.00, 0.22, 0.36, 0.52, 0.68, 0.96),
+         Vector((0.80, -0.58, 0.22)), 1.18, _z_vert,
+         ("0% Frente poste", "22% Se yergue", "36% Zarpazo .L arriba", "52% Traccion .R/.L", "68% Zarpazo .R abajo", "96% Baja al suelo"), 24),
+        ("afilar_horizontal", "garras", "Afilado Garras Horizontal",
+         lambda u: MEC.mecanica_afilar_horizontal(arm, t=u),
+         (0.00, 0.22, 0.38, 0.54, 0.70, 0.96),
+         Vector((0.82, -0.56, 0.26)), 1.06, _z_high,
+         ("0% Inicio", "22% Pecho bajo", "38% Rasga mano .L", "54% Alterna .R/.L", "70% Rasga mano .R", "96% Regreso"), 20),
+        ("estiramiento", "garras", "Estiramiento (Bow -> Cat-Camel)",
+         lambda u: MEC.mecanica_estiramiento(arm, t=u),
+         (0.00, 0.20, 0.36, 0.56, 0.70, 0.96),
+         Vector((0.92, -0.38, 0.22)), 1.16, _z_high,
+         ("0% Inicio", "20% Extiende manos", "36% Bow Stretch max", "56% Transicion arco", "70% Cat-Camel max", "96% Relaja neutro"), 22),
+        ("sentarse", "garras", "Sentarse (Transicion)",
+         lambda u: MEC.mecanica_sentarse(arm, t=u),
+         (0.00, 0.14, 0.30, 0.52, 0.76, 1.00),
+         Vector((0.78, -0.62, 0.28)), 0.72, _z_std,
+         ("0% Parado alerta", "14% Paso tras.L", "30% Paso tras.R", "52% Descenso pelvis", "76% Curva J + tarsos", "100% Sentado + cola"), 18),
+
+        # --- BLOQUE 4 · FROTACIONES Y COMPORTAMIENTO SOCIAL ---
+        ("frotarse", "social", "Frotacion Lateral (Allorubbing)",
+         lambda u: MEC.mecanica_frotarse(arm, t=u, lado=1),
+         (0.00, 0.22, 0.42, 0.60, 0.78, 0.95),
+         Vector((0.74, -0.68, 0.28)), 1.12, _z_high,
+         ("0% Inicio", "22% Cola en ?", "42% Roce mejilla/sien", "60% Onda C hombro/flanco", "78% Cadera + cola", "95% Cierre afectivo"), 18),
+        ("cabezazo", "social", "Cabezazo Afectuoso (Head-bonk)",
+         lambda u: MEC.mecanica_cabezazo(arm, t=u, lado=1),
+         (0.00, 0.24, 0.34, 0.60, 0.78, 0.96),
+         Vector((0.72, -0.68, 0.26)), 1.14, _z_high,
+         ("0% Cola ?", "24% Head-bonk frente", "34% Elevator butt", "60% Roce mejilla", "78% Caricia menton", "96% Cierre suave"), 20),
+        ("frotarse_suelo", "social", "Frotarse en el Suelo (Belly Roll)",
+         lambda u: MEC.mecanica_frotarse_suelo(arm, t=u, lado=1),
+         (0.00, 0.22, 0.40, 0.54, 0.70, 0.96),
+         Vector((0.64, -0.66, 0.44)), 0.86, _z_roll,
+         ("0% Inicio", "22% Recuesta costado", "40% Panza arriba izq", "54% Retuerce lomo", "70% Panza arriba der", "96% Se incorpora"), 24),
+        ("amasar", "social", "Amasar / Hacer Pan (Kneading)",
+         lambda u: MEC.mecanica_amasar(arm, t=u),
+         (0.00, 0.20, 0.36, 0.52, 0.68, 0.96),
+         Vector((0.68, -0.72, 0.28)), 0.96, _z_high,
+         ("0% Inicio", "20% Mano .L levanta", "36% Presiona .L / sube .R", "52% Ritmo alterno", "68% AU47 + amasado", "96% Relaja"), 18),
+    ]
+
+    specs_activas = [sp for sp in specs_16 if bloque in ("todos", "todo", sp[1])]
+
+    # 1. Hojas cronológicas 3x2 de cada mecánica (hasta 16 hojas + Clay vs Écorché)
+    if solo in ("todo", "hojas"):
+        _modo_render(mostrar_piel=True, mostrar_ecorche=False)
+        for id_m, _blq, tit_m, fn_u, ts_6, cam_dir, esc_m, z_fn, labels, _nfr in specs_activas:
+            rascador_ref.hide_render = (id_m != "afilar_vertical")
+            imgs = []
+            for k, (u_v, lbl) in enumerate(zip(ts_6, labels)):
+                info = fn_u(u_v)
+                y_c = info.get("y_root", 0.0)
+                z_c = z_fn(info)
+                f_out = os.path.join(RENDER_DIR, f"fase5_{id_m}_{k:02d}.png")
+                renderizar_vista(s, Vector((0.0, y_c, z_c)), cam_dir, esc_m, f_out,
+                                 f"{tit_m} · {lbl}", res=(640, 360), muestras=3)
+                imgs.append(f_out)
+            hoja = os.path.join(RENDER_DIR, f"fase5_mecanica_{id_m}_hoja.png")
+            _componer_grilla(hoja, imgs, cols=3, w=640, h=360)
+            _archivar_revision("fase_05_mecanicas", hoja)
+            print(f"Hoja Mecanica {id_m}: {hoja}")
+        rascador_ref.hide_render = True
+
+        # Hoja comparativa Clay vs Écorché lado a lado (4 momentos icónicos = 8 paneles en grilla 2x4 -> o 3 pares destacados!)
+        if bloque in ("todos", "todo"):
+            pares_ce = [
+                ("salto_largo",   "Salto Largo (t=56%)",   lambda: MEC.mecanica_saltar(arm, t=0.56, distancia=0.82, altura=0.34), Vector((0.94, -0.32, 0.18)), 1.48, _z_jump),
+                ("salto_vert",    "Salto Vertical (t=58%)",lambda: MEC.mecanica_salto_vertical(arm, t=0.58, altura=0.54, avance=0.20), Vector((0.92, -0.36, 0.16)), 1.62, _z_vjump),
+                ("afilar_vert",   "Afilado Vertical (t=36%)", lambda: MEC.mecanica_afilar_vertical(arm, t=0.36), Vector((0.80, -0.58, 0.22)), 1.18, _z_vert),
+                ("belly_roll",    "Belly Roll Suelo (t=54%)", lambda: MEC.mecanica_frotarse_suelo(arm, t=0.54), Vector((0.64, -0.66, 0.44)), 0.86, _z_roll),
+            ]
+            imgs_ce = []
+            for id_p, lbl_p, fn_p, cdir, cesc, z_fn in pares_ce:
+                rascador_ref.hide_render = (id_p != "afilar_vert")
+                info = fn_p()
+                ctr = Vector((0.0, info.get("y_root", 0.0), z_fn(info)))
+                _modo_render(mostrar_piel=True, mostrar_ecorche=False)
+                fc = os.path.join(RENDER_DIR, f"fase5_ce_{id_p}_clay.png")
+                renderizar_vista(s, ctr, cdir, cesc, fc, f"Clay · {lbl_p}", res=(640, 360), muestras=3)
+                _modo_render(mostrar_piel=False, mostrar_ecorche=True)
+                fe = os.path.join(RENDER_DIR, f"fase5_ce_{id_p}_eco.png")
+                renderizar_vista(s, ctr, cdir, cesc, fe, f"Ecorche · {lbl_p}", res=(640, 360), muestras=3)
+                imgs_ce.extend([fc, fe])
+            rascador_ref.hide_render = True
+            _modo_render(mostrar_piel=True, mostrar_ecorche=False)
+            hoja_ce = os.path.join(RENDER_DIR, "fase5_clay_vs_ecorche_hoja.png")
+            _componer_grilla(hoja_ce, imgs_ce, cols=2, w=640, h=360)
+            _archivar_revision("fase_05_mecanicas", hoja_ce)
+            print(f"Hoja Clay vs Ecorche: {hoja_ce}")
+
+    # 2. Videos playblast Clay | Écorché por bloque temático + reel maestro concatenado
+    if solo in ("todo", "video") and not sin_video:
+        nombres_bloque = [
+            ("locomocion", "fase5_bloque1_locomocion_saltos.mp4"),
+            ("caza",       "fase5_bloque2_caza_sigilo.mp4"),
+            ("garras",     "fase5_bloque3_garras_estiramiento.mp4"),
+            ("social",     "fase5_bloque4_frotaciones_social.mp4"),
+        ]
+        mp4s_generados = []
+
+        for blq_id, mp4_nom in nombres_bloque:
+            if bloque not in ("todos", "todo", blq_id):
+                continue
+            items_blq = [sp for sp in specs_16 if sp[1] == blq_id]
+            frames_dir = os.path.join(RENDER_DIR, f"_frames_f5_{blq_id}")
+            if os.path.exists(frames_dir):
+                shutil.rmtree(frames_dir)
+            os.makedirs(frames_dir, exist_ok=True)
+
+            f_idx = 0
+            for id_m, _blq, tit_v, fn_v, _ts6, cam_dir, esc_v, z_fn, _lbls, n_fr in items_blq:
+                rascador_ref.hide_render = (id_m != "afilar_vertical")
+                for k in range(n_fr):
+                    u = k / max(n_fr - 1, 1)
+                    info = fn_v(u)
+                    ctr = Vector((0.0, info.get("y_root", 0.0), z_fn(info)))
+                    lbl = f"{tit_v} ({int(round(u * 100)):3d}%)"
+
+                    f_c = os.path.join(frames_dir, f"_c_{f_idx:04d}.png")
+                    f_e = os.path.join(frames_dir, f"_e_{f_idx:04d}.png")
+                    f_out = os.path.join(frames_dir, f"f_{f_idx:04d}.png")
+
+                    _modo_render(mostrar_piel=True, mostrar_ecorche=False)
+                    renderizar_vista(s, ctr, cam_dir, esc_v, f_c, f"Clay | {lbl}", res=(480, 360), muestras=2)
+                    _modo_render(mostrar_piel=False, mostrar_ecorche=True)
+                    renderizar_vista(s, ctr, cam_dir, esc_v, f_e, f"Ecorche | {lbl}", res=(480, 360), muestras=2)
+
+                    subprocess.run([
+                        "ffmpeg", "-loglevel", "error", "-y",
+                        "-i", f_c, "-i", f_e,
+                        "-filter_complex", "[0][1]hstack=inputs=2",
+                        f_out,
+                    ], check=True)
+                    os.unlink(f_c)
+                    os.unlink(f_e)
+                    f_idx += 1
+
+            rascador_ref.hide_render = True
+            _modo_render(mostrar_piel=True, mostrar_ecorche=False)
+            mp4_b = os.path.join(RENDER_DIR, mp4_nom)
+            subprocess.run([
+                "ffmpeg", "-loglevel", "error", "-y",
+                "-framerate", "16",
+                "-i", os.path.join(frames_dir, "f_%04d.png"),
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20",
+                mp4_b,
+            ], check=True)
+            shutil.rmtree(frames_dir, ignore_errors=True)
+            mp4s_generados.append(mp4_b)
+            print(f"Playblast Bloque {blq_id} generado ({f_idx} cuadros @ 16 fps): {mp4_b}")
+
+        # Concatenar los 4 bloques en un reel maestro si existen todos
+        todos_b = [os.path.join(RENDER_DIR, m) for _, m in nombres_bloque]
+        if all(os.path.exists(p) for p in todos_b):
+            lista_txt = os.path.join(RENDER_DIR, "_concat_fase5.txt")
+            with open(lista_txt, "w", encoding="utf-8") as fh:
+                for p in todos_b:
+                    fh.write(f"file '{p}'\n")
+            mp4_out = os.path.join(RENDER_DIR, "fase5_mecanicas_playblast.mp4")
+            subprocess.run([
+                "ffmpeg", "-loglevel", "error", "-y",
+                "-f", "concat", "-safe", "0", "-i", lista_txt,
+                "-c", "copy", mp4_out,
+            ], check=True)
+            os.unlink(lista_txt)
+            print(f"Playblast Maestro Gate 5 MP4 (16 mecanicas): {mp4_out}")
+
+    # 3. Auditoría numérica bloqueante Gate 5 + regresión acumulada Gates 1-4
+    if solo in ("todo", "auditoria", "rom"):
+        res_gate5 = {
+            "ciclos_dependencia": ROM.verificar_cero_ciclos_dependencia(arm),
+            "regresion_gate1_osea": ROM.auditar_cinematica_osea(arm, por_hueso),
+            "regresion_gate2_muscular": ROM.auditar_cinematica_muscular(arm, info_mus["malla"], por_hueso),
+            "regresion_gate3_facial": {
+                "aislamiento_craneo_ead": ROM._check(
+                    round(desv_craneo * 1000.0, 6), "< 0.01 mm", desv_craneo * 1000.0 < 0.01,
+                    f"desv_max={desv_craneo * 1000.0:.6f} mm",
+                ),
+            },
+            "regresion_gate4_piel": ROM.auditar_piel_y_deformacion(arm, piel, info_mus["malla"], objs_esq),
+            "mecanicas_gate5": ROM.auditar_mecanicas_gate5(arm, piel, n_pasos=24),
+        }
+        _, rep5 = ROM.guardar_reporte_gate(5, "fase_05_mecanicas", res_gate5)
+        if strict and rep5["status"] == "FAIL":
+            raise RuntimeError(
+                f"Gate 5 FAIL ({rep5['resumen']['failed']} checks fallados: "
+                f"{', '.join(rep5['resumen']['checks_fallados'])})"
+            )
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     parser = argparse.ArgumentParser(description="Validación por fases de modelos/gato_anatomico/")
@@ -1799,6 +2167,7 @@ def main():
     parser.add_argument("--articulaciones", type=str, default="", help="Articulaciones ROM separadas por coma (default: todas)")
     parser.add_argument("--sin-video", action="store_true", help="Omite la compilación del micro-clip MP4 ROM")
     parser.add_argument("--no-strict", action="store_true", help="No aborta con exit code 1 si reporte_gate_X.json marca FAIL")
+    parser.add_argument("--bloque", type=str, default="todos", help="Bloque de Fase 5: todos|locomocion|caza|garras|social")
     args = parser.parse_args(argv)
 
     usar_rom = bool(args.rom or args.solo == "rom")
@@ -1828,6 +2197,12 @@ def main():
             solo=solo_eff,
             rom=usar_rom, articulaciones=arts_lista,
             sin_video=args.sin_video, strict=strict,
+        )
+    elif args.fase == 5:
+        ejecutar_fase5(
+            solo=solo_eff,
+            sin_video=args.sin_video, strict=strict,
+            bloque=args.bloque,
         )
     else:
         raise NotImplementedError(f"La fase {args.fase} todavía no está implementada; aprueba primero la fase anterior.")

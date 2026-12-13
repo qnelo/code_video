@@ -125,7 +125,7 @@ def _construir_bvhs_ecorche(objs_ecorche: list[bpy.types.Object]) -> tuple[BVHTr
         if obj.type != "MESH":
             continue
         nom = obj.name.lower()
-        if any(k in nom for k in ("craneo", "mandibula", "diente", "ojo", "oreja", "caudal", "dedo", "garra")):
+        if any(k in nom for k in ("craneo", "mandibula", "diente", "ojo", "oreja", "cartilago", "dedo", "garra")):
             continue
         mw = obj.matrix_world
         mesh = obj.data
@@ -202,7 +202,7 @@ def _construir_tronco_y_cola(bm: bmesh.types.BMesh, anillo_cuello_cabeza: list,
     # Estaciones base medidas directamente del Écorché real (`01_Esqueleto + 02_Musculos` + 2,8 mm fascia)
     # (nombre, centro, tang_hacia_cabeza, rx, rz_top, rz_bot, exp_t, exp_b, keel)
     secciones = [
-        ("neck_mid",      Vector((0.0, -0.174, 0.242)), Vector((0.0, -0.58,  0.81)), 0.0320, 0.0350, 0.0345, 2.02, 2.00, 0.04),
+        ("neck_mid",      Vector((0.0, -0.174, 0.242)), Vector((0.0, -0.58,  0.81)), 0.0372, 0.0375, 0.0375, 2.02, 2.00, 0.04),
         ("neck_low",      Vector((0.0, -0.158, 0.218)), Vector((0.0, -0.80,  0.60)), 0.0425, 0.0420, 0.0435, 2.04, 1.98, 0.06),
         ("chest_front",   Vector((0.0, -0.140, 0.204)), Vector((0.0, -0.97,  0.24)), 0.0488, 0.0485, 0.0485, 2.06, 1.92, 0.14),
         ("chest_sh_mid",  Vector((0.0, -0.112, 0.202)), Vector((0.0, -1.00,  0.04)), 0.0495, 0.0550, 0.0545, 2.04, 1.90, 0.16),
@@ -214,7 +214,7 @@ def _construir_tronco_y_cola(bm: bmesh.types.BMesh, anillo_cuello_cabeza: list,
         ("hip_front",     Vector((0.0,  0.106, 0.220)), Vector((0.0, -1.00,  0.04)), 0.0480, 0.0455, 0.0465, 2.06, 1.96, 0.05),
         ("hip_mid",       Vector((0.0,  0.140, 0.220)), Vector((0.0, -0.99,  0.10)), 0.0485, 0.0445, 0.0445, 2.08, 1.96, 0.07),
         ("hip_back",      Vector((0.0,  0.172, 0.220)), Vector((0.0, -0.96,  0.22)), 0.0455, 0.0380, 0.0390, 2.06, 1.96, 0.07),
-        ("rump_1",        Vector((0.0,  0.185, 0.226)), Vector((0.0, -0.94,  0.34)), 0.0320, 0.0255, 0.0285, 2.02, 1.98, 0.05),
+        ("rump_1",        Vector((0.0,  0.185, 0.228)), Vector((0.0, -0.94,  0.34)), 0.0415, 0.0285, 0.0345, 2.02, 1.98, 0.05),
     ]
 
     anillos = [anillo_cuello_cabeza]
@@ -271,35 +271,51 @@ def _construir_tronco_y_cola(bm: bmesh.types.BMesh, anillo_cuello_cabeza: list,
         for i in range(N_SEG_TRONCO):
             bm.faces.new((r_caud[i], r_caud[i + 1], r_cran[i + 1], r_cran[i]))
 
-    # Grupa redondeada + cola de 18 vértebras caudales (100 % quads paralelos, 0 polos raros!)
+    # Grupa redondeada + cola de 18 vértebras caudales:
+    # `capa_cola` en hip_back/rump_1 se limita a la raíz central (`|x| < 26 mm`) para que las nalgas
+    # laterales (`m_biceps_femoris` en isquion `x = ±30 mm`) sigan 100 % a `pelvis` cuando la cola gira!
     cola_pts = A.VERTEBRAS_CAUDALES
+    r_prev = anillos[-2]
     r_last = anillos[-1]
-    p0 = cola_pts[0] + Vector((0.0, 0.032, -0.004))  # y = 0.200 > rump_1 (0.185): estrictamente creciente!
+    if capa_cola is not None:
+        for v_p in r_prev:
+            w_cent = _suave(0.028, 0.012, abs(v_p.co.x))
+            v_p[capa_cola] = 0.22 * w_cent
+        for v_r in r_last:
+            w_cent = _suave(0.030, 0.014, abs(v_r.co.x))
+            v_r[capa_cola] = 0.54 * w_cent
+    # Caída continua monótona de la grupa (hip_back -> rump_1 -> anillo_nalga -> p0 -> cola_k1..k2: 0 aleta ni resalto, 0 tail_01 expuesto!)
+    for i in range(5):
+        r_prev[i].co.z += 0.0045 * _suave(5.0, 0.0, float(i))
+        r_last[i].co.z += 0.0088 * _suave(5.0, 0.0, float(i))
+    p0 = cola_pts[0] + Vector((0.0, 0.032, 0.0205))  # y = 0.200 > rump_1 (0.185), holgura limpia sobre tail_01
     t0 = (cola_pts[1] - cola_pts[0]).normalized()
     right_c, _, up_c = _marco_tang(-t0)
 
     anillo_cola_20 = []
     for i in range(N_SEG_TRONCO + 1):
         theta = math.pi * (i / N_SEG_TRONCO)
-        r_c = 0.0162
+        r_c = 0.0242
         p_c = p0 + right_c * (r_c * math.sin(theta)) + up_c * (r_c * math.cos(theta))
         if i == 0 or i == N_SEG_TRONCO:
             p_c.x = 0.0
         v_c = bm.verts.new(p_c)
         if capa_cola is not None:
-            v_c[capa_cola] = 0.65
+            v_c[capa_cola] = 0.95
         anillo_cola_20.append(v_c)
 
     anillo_nalga = []
     for i in range(N_SEG_TRONCO + 1):
-        pm = r_last[i].co.lerp(anillo_cola_20[i].co, 0.52)
+        pm = r_last[i].co.lerp(anillo_cola_20[i].co, 0.50)
         t_nalga = _suave(8.0, 16.0, float(i))
-        pm += Vector((0.0, 0.007 * t_nalga, -0.005 * t_nalga))
+        t_dors = _suave(6.0, 0.0, float(i))
+        pm += Vector((0.0, 0.005 * t_nalga, -0.002 * t_nalga + 0.0110 * t_dors))
         if i == 0 or i == N_SEG_TRONCO:
             pm.x = 0.0
         v_n = bm.verts.new(pm)
         if capa_cola is not None:
-            v_n[capa_cola] = 0.25
+            w_cent_n = _suave(0.032, 0.016, abs(pm.x))
+            v_n[capa_cola] = 0.78 * w_cent_n
         anillo_nalga.append(v_n)
 
     for i in range(N_SEG_TRONCO):
@@ -307,20 +323,27 @@ def _construir_tronco_y_cola(bm: bmesh.types.BMesh, anillo_cuello_cabeza: list,
     for i in range(N_SEG_TRONCO):
         bm.faces.new((anillo_cola_20[i], anillo_cola_20[i + 1], anillo_nalga[i + 1], anillo_nalga[i]))
 
+    # Construir polilínea estrictamente monótona desde p0 hacia la punta de la cola (sin pliegue hacia atrás ni escalón!)
+    cola_monotona = [p0] + [pt.copy() for pt in cola_pts if pt.y > p0.y + 0.012]
+    if len(cola_monotona) >= 3:
+        cola_monotona[1].z += 0.0110
+        cola_monotona[2].z += 0.0055
+    if len(cola_monotona) < 2:
+        cola_monotona = [p0, cola_pts[-1]]
     prev_ring = anillo_cola_20
-    n_pasos_cola = 13
+    n_pasos_cola = 15
     for k in range(1, n_pasos_cola + 1):
         u = k / n_pasos_cola
-        idx_f = u * (len(cola_pts) - 1)
-        j0 = min(len(cola_pts) - 2, int(idx_f))
+        idx_f = u * (len(cola_monotona) - 1)
+        j0 = min(len(cola_monotona) - 2, int(idx_f))
         frac = idx_f - j0
-        pc = cola_pts[j0].lerp(cola_pts[j0 + 1], frac)
-        if j0 < len(cola_pts) - 2:
-            tang = (cola_pts[j0 + 2] - cola_pts[j0]).normalized()
+        pc = cola_monotona[j0].lerp(cola_monotona[j0 + 1], frac)
+        if j0 < len(cola_monotona) - 2:
+            tang = (cola_monotona[j0 + 2] - cola_monotona[j0]).normalized()
         else:
-            tang = (cola_pts[-1] - cola_pts[-2]).normalized()
+            tang = (cola_monotona[-1] - cola_monotona[-2]).normalized()
         rc_r, _, uc_r = _marco_tang(-tang)
-        rad = 0.0160 * (1.0 - 0.50 * (u ** 0.85))
+        rad = 0.0200 * (1.0 - 0.52 * (u ** 0.85))
         ring = []
         for i in range(N_SEG_TRONCO + 1):
             theta = math.pi * (i / N_SEG_TRONCO)
@@ -478,22 +501,22 @@ def _construir_pata_delantera(bm: bmesh.types.BMesh, anillos: list, idx: dict,
     # Nota clave: ZERO desplazamiento artificial +X (`+0.008`)! Cada anillo sigue el eje óseo real
     # (`x = 0.032 -> 0.031 -> 0.029 -> 0.027`) quedando completamente al ras con el pecho (x_max = 0.047)!
     estaciones = [
-        # Collar ventro-lateral paralelo al parche del pecho (0 aristas aplastadas, 0 escalón lateral!)
-        (sh.lerp(el, 0.76) + Vector((-0.002, -0.008, -0.002)), Vector((0.0,  0.14, -0.99)).normalized(), 0.026, 0.021, 0.0148, 0.0138, "brazo",     0.40),
-        (sh.lerp(el, 0.90) + Vector((-0.001, -0.002,  0.000)), Vector((0.0,  0.04, -1.00)).normalized(), 0.0200, 0.0195, 0.0136, 0.0130, "codo_sup",  0.50),
+        # Collar ventro-lateral paralelo al parche del pecho (0 aristas aplastadas, holgura limpia sin tocar costillas!)
+        (sh.lerp(el, 0.76) + Vector((-0.002, -0.008, -0.002)), Vector((0.0,  0.14, -0.99)).normalized(), 0.026, 0.0215, 0.0152, 0.0140, "brazo",     0.40),
+        (sh.lerp(el, 0.90) + Vector((-0.001, -0.002,  0.000)), Vector((0.0,  0.04, -1.00)).normalized(), 0.0205, 0.0210, 0.0142, 0.0134, "codo_sup",  0.50),
         # Codo (olécranon saliente atrás + articulación limpia)
-        (el + Vector((0.0, 0.002, 0.000)),                    e_hum.lerp(e_fa, 0.62), 0.0172, 0.0200, 0.0134, 0.0128, "olecranon", 0.55),
-        (el.lerp(ca, 0.16),                                   e_fa,                   0.0156, 0.0178, 0.0130, 0.0124, "codo_inf",  0.55),
-        # Antebrazo atlético felino (proporción robusta real desde frente y perfil!)
-        (el.lerp(ca, 0.38),                                   e_fa,                   0.0142, 0.0168, 0.0126, 0.0120, "antebrazo", 0.55),
-        (el.lerp(ca, 0.64),                                   e_fa,                   0.0128, 0.0148, 0.0118, 0.0114, "antebrazo", 0.55),
-        (el.lerp(ca, 0.85),                                   e_fa,                   0.0116, 0.0132, 0.0112, 0.0108, "antebrazo", 0.50),
-        # Carpo + almohadilla carpiana + metacarpo
-        (ca + Vector((0.0, 0.0, 0.004)),                      e_fa.lerp(e_mc, 0.35),  0.0112, 0.0130, 0.0110, 0.0108, "carpo_sup", 0.40),
-        (ca,                                                  e_fa.lerp(e_mc, 0.65),  0.0112, 0.0136, 0.0112, 0.0110, "carpo_pad", 0.35),
-        (ca.lerp(pb, 0.46),                                   e_mc,                   0.0116, 0.0118, 0.0118, 0.0118, "metacarpo", 0.00),
+        (el + Vector((0.0, 0.002, 0.000)),                    e_hum.lerp(e_fa, 0.62), 0.0176, 0.0215, 0.0138, 0.0130, "olecranon", 0.55),
+        (el.lerp(ca, 0.18),                                   e_fa,                   0.0158, 0.0195, 0.0134, 0.0128, "codo_inf",  0.55),
+        # Antebrazo atlético felino (proporción robusta real + holgura lateral/posterior para extensores y flexores!)
+        (el.lerp(ca, 0.40),                                   e_fa,                   0.0152, 0.0184, 0.0146, 0.0132, "antebrazo", 0.55),
+        (el.lerp(ca, 0.64),                                   e_fa,                   0.0144, 0.0172, 0.0154, 0.0134, "antebrazo", 0.55),
+        (el.lerp(ca, 0.84),                                   e_fa,                   0.0136, 0.0160, 0.0134, 0.0128, "antebrazo", 0.50),
+        # Carpo + almohadilla carpiana + metacarpo (ejes paralelos bisectores + holgura medial para espolón/metacarpo!)
+        (ca + Vector((0.0, 0.0, 0.008)),                      (e_fa + e_mc).normalized(), 0.0158, 0.0200, 0.0154, 0.0205, "carpo_sup", 0.40),
+        (ca + Vector((0.0, 0.0, -0.004)),                     (e_fa + e_mc).normalized(), 0.0160, 0.0230, 0.0156, 0.0232, "carpo_pad", 0.35),
+        (ca.lerp(pb, 0.46),                                   e_mc,                       0.0162, 0.0245, 0.0158, 0.0270, "metacarpo", 0.00),
         # Pata delantera compacta + 4 dedos apoyados en Z = 0.0
-        (pb + Vector((0.0, 0.001, 0.002)),                    e_mc.lerp(e_toe, 0.52), 0.0138, 0.0122, 0.0148, 0.0148, "pata_base", 0.00),
+        (pb + Vector((0.0, 0.001, 0.002)),                    e_mc.lerp(e_toe, 0.52),     0.0152, 0.0205, 0.0158, 0.0248, "pata_base", 0.00),
         (pb.lerp(tt, 0.50) + Vector((0.0, 0.0, 0.0015)),      e_toe,                  0.0114, 0.0094, 0.0162, 0.0162, "dedos_mid", 0.00),
         (tt + Vector((0.0, 0.002, 0.0020)),                   e_toe,                  0.0080, 0.0068, 0.0142, 0.0142, "dedos_tip", 0.00),
     ]
@@ -595,22 +618,22 @@ def _construir_pata_trasera(bm: bmesh.types.BMesh, anillos: list, idx: dict,
     # mantenemos anillos casi horizontales (eje cercano a -Z) para abrazar todo el bíceps femoral
     # (`y_back = +0.190 -> +0.168`) sin doblar jamás los anillos hacia arriba!
     estaciones = [
-        # Muslo alto -> muslo bajo -> rodilla (anillos horizontales limpios abrazando 100 % de isquiotibiales!)
-        (Vector((0.032, 0.128, 0.172)), Vector((0.0, -0.08, -1.00)).normalized(), 0.038, 0.062, 0.0168, 0.0155, "muslo",        0.35),
-        (Vector((0.033, 0.122, 0.156)), Vector((0.0,  0.00, -1.00)).normalized(), 0.033, 0.062, 0.0156, 0.0145, "muslo_bajo",   0.45),
-        (Vector((0.034, 0.116, 0.142)), Vector((0.0,  0.08, -1.00)).normalized(), 0.026, 0.056, 0.0146, 0.0138, "rod_sup",      0.50),
-        (Vector((0.035, 0.114, 0.128)), Vector((0.0,  0.18, -0.98)).normalized(), 0.022, 0.052, 0.0140, 0.0132, "rotula",       0.55),
-        (Vector((0.034, 0.124, 0.114)), Vector((0.0,  0.34, -0.94)).normalized(), 0.020, 0.044, 0.0134, 0.0126, "rod_inf",      0.55),
-        # Pantorrilla -> Tendón de Aquiles (gastrocnemio potente arriba + cuerda tensa atrás!)
-        (Vector((0.033, 0.136, 0.102)), Vector((0.0,  0.52, -0.85)).normalized(), 0.016, 0.032, 0.0122, 0.0116, "pantorrilla",  0.55),
-        (kn.lerp(hk, 0.68),             e_tib,                                    0.0122, 0.021, 0.0108, 0.0104, "aquiles",      0.55),
-        (kn.lerp(hk, 0.86),             e_tib,                                    0.0108, 0.0185, 0.0102, 0.0098, "aquiles",     0.50),
-        # Corvejón + calcáneo saliente atrás
-        (hk + Vector((0.0, 0.003, 0.007)),              e_tib.lerp(e_mt, 0.30),   0.0108, 0.0182, 0.0104, 0.0102, "calcaneo",    0.40),
-        (hk + Vector((0.0, 0.001, -0.002)),             e_tib.lerp(e_mt, 0.68),   0.0108, 0.0144, 0.0104, 0.0102, "corvejon_inf",0.30),
-        # Metatarso esbelto felino
-        (hk.lerp(pb, 0.36),                             e_mt,                     0.0108, 0.0116, 0.0106, 0.0106, "metatarso",   0.00),
-        (hk.lerp(pb, 0.70),                             e_mt,                     0.0110, 0.0114, 0.0110, 0.0110, "metatarso",   0.00),
+        # Muslo alto -> muslo bajo -> rodilla (anillos paralelos suaves -> 0 colisión de 0,26 mm detrás de rodilla!)
+        (Vector((0.032, 0.128, 0.172)), Vector((0.0, -0.04, -1.00)).normalized(), 0.038, 0.062, 0.0168, 0.0155, "muslo",        0.35),
+        (Vector((0.033, 0.122, 0.156)), Vector((0.0,  0.02, -1.00)).normalized(), 0.035, 0.062, 0.0156, 0.0145, "muslo_bajo",   0.45),
+        (Vector((0.034, 0.116, 0.142)), Vector((0.0,  0.08, -1.00)).normalized(), 0.028, 0.056, 0.0146, 0.0138, "rod_sup",      0.50),
+        (Vector((0.035, 0.114, 0.128)), Vector((0.0,  0.14, -0.99)).normalized(), 0.022, 0.052, 0.0140, 0.0132, "rotula",       0.00),
+        (Vector((0.034, 0.124, 0.114)), Vector((0.0,  0.22, -0.975)).normalized(), 0.020, 0.044, 0.0134, 0.0126, "rod_inf",     0.00),
+        # Pantorrilla -> Tendón de Aquiles (ejes graduales sin colisión trasera + holgura Aquiles/calcáneo!)
+        (Vector((0.033, 0.136, 0.104)), Vector((0.0,  0.26, -0.966)).normalized(), 0.0165, 0.035, 0.0130, 0.0124, "pantorrilla", 0.00),
+        (kn.lerp(hk, 0.76),             Vector((0.0,  0.32, -0.947)).normalized(), 0.0144, 0.036, 0.0128, 0.0124, "aquiles",     0.00),
+        (kn.lerp(hk, 0.90),             Vector((0.0,  0.38, -0.925)).normalized(), 0.0142, 0.039, 0.0126, 0.0122, "aquiles",     0.00),
+        # Corvejón + calcáneo saliente atrás (ejes paralelos bisectores + holgura real sobre calcáneo y Aquiles!)
+        (hk + Vector((0.0, 0.006, 0.008)),              (e_tib + e_mt).normalized(), 0.0156, 0.0390, 0.0152, 0.0150, "calcaneo",    0.00),
+        (hk + Vector((0.0, -0.001, -0.008)),            (e_tib + e_mt).normalized(), 0.0156, 0.0248, 0.0166, 0.0168, "corvejon_inf",0.00),
+        # Metatarso esbelto felino (+1,8 mm holgura medial para 0 protrusión de Hueso_TarsoMetatarso en esfinge!)
+        (hk.lerp(pb, 0.36),                             e_mt,                        0.0154, 0.0162, 0.0158, 0.0166, "metatarso",   0.00),
+        (hk.lerp(pb, 0.70),                             e_mt,                        0.0154, 0.0158, 0.0158, 0.0164, "metatarso",   0.00),
         # Pata trasera + 4 dedos apoyados en Z = 0.0
         (pb + Vector((0.0, 0.001, 0.002)),                    e_mt.lerp(e_toe, 0.52),  0.0136, 0.0120, 0.0144, 0.0144, "pata_base",   0.00),
         (pb.lerp(tt, 0.50) + Vector((0.0, 0.0, 0.0015)),      e_toe,                   0.0110, 0.0090, 0.0158, 0.0158, "dedos_mid",   0.00),
@@ -705,7 +728,8 @@ def _punto_eje_mas_cercano(p: Vector, segs: list[tuple[Vector, Vector]]) -> tupl
     return mejor_q, mejor_e
 
 
-def _envolver_sobre_ecorche(obj: bpy.types.Object, bvh_tronco: BVHTree | None, bvh_todo: BVHTree | None):
+def _envolver_sobre_ecorche(obj: bpy.types.Object, bvh_tronco: BVHTree | None, bvh_todo: BVHTree | None,
+                            objs_ecorche: list[bpy.types.Object] | None = None):
     """Envuelve la malla subdividida sobre la envolvente externa real de `01_Esqueleto + 02_Musculos`.
 
     - Garantiza que **0 huesos ni músculos atraviesen la piel** (espesor mínimo `>= 2,2 mm` en todo
@@ -813,16 +837,17 @@ def _envolver_sobre_ecorche(obj: bpy.types.Object, bvh_tronco: BVHTree | None, b
 
         r_obj = r_hit + ESPESOR_FASCIA
 
-        # Zonas de piel holgada natural (vientre blando/bolsa primordial) y espalda dorsal suave: no ceñir en exceso!
+        # Zonas de piel holgada natural (vientre blando/bolsa primordial) y porción distal de patas: no encoger hacia adentro!
         en_vientre = (p.z < 0.178 and -0.02 < p.y < 0.125 and abs(p.x) < 0.036)
         en_dorso = (p.z > 0.232 and p.y > -0.155 and abs(p.x) < 0.030)
-        en_antebrazo = en_pata_del and p.z < 0.115
+        en_costillas = (-0.115 < p.y < 0.065 and 0.155 < p.z < 0.242 and abs(p.x) > 0.022)
+        en_pata_baja = (en_pata_del and p.z < 0.125) or (en_pata_tras and p.z < 0.112)
         if r_obj > r_cur:
-            r_fin = r_cur + min(0.014, (r_obj - r_cur)) * (0.92 * w_eff)
-        elif not (en_vientre or en_antebrazo):
-            # En el dorso/lomo ceñimos más suave (0.35) para evitar bultos por apófisis espinosas/cresta ilíaca
-            f_cenir = 0.32 if en_dorso else 0.58
-            r_fin = r_cur - min(0.008, (r_cur - r_obj) * f_cenir) * w_eff
+            r_fin = r_cur + min(0.012, (r_obj - r_cur)) * (0.85 * w_eff)
+        elif not (en_vientre or en_pata_baja):
+            # En dorso y costillas ceñimos suave (0.26) para una silueta felina atlética sin costillas marcadas ni bultos
+            f_cenir = 0.26 if (en_dorso or en_costillas) else 0.52
+            r_fin = r_cur - min(0.007, (r_cur - r_obj) * f_cenir) * w_eff
         else:
             r_fin = r_cur
 
@@ -871,40 +896,268 @@ def _envolver_sobre_ecorche(obj: bpy.types.Object, bvh_tronco: BVHTree | None, b
     bm.to_mesh(mesh)
     bm.free()
 
-    # Paso 3: Salvaguarda final anti-penetración sobre el cuerpo + extremidades (0 músculos fuera!)
+    # Paso 3: Proyección inversa exacta Écorché -> Piel (0 huesos ni músculos fuera en reposo, incluso tras Subsurf!)
+    # Proyecta CADA vértice real de hueso y músculo contra `bvh_piel` y empuja los 4 vértices de la cara
+    # más cercana -> jamás se escapa una apófisis espinosa ni un borde muscular por el centro de un quad!
+    vecinos_p: list[list[int]] = [[] for _ in range(n_v)]
+    for e in mesh.edges:
+        a_e, b_e = e.vertices
+        vecinos_p[a_e].append(b_e)
+        vecinos_p[b_e].append(a_e)
+
+    w_guard = [0.0] * n_v
     for v in mesh.vertices:
-        w = pesos_wrap[v.index]
-        if w < 0.05:
-            continue
+        vi = v.index
         p = v.co
-        loc, norm, _, dist = bvh_todo.find_nearest(p)
-        if loc is None:
-            continue
-        vec = p - loc
-        signo_n = 1.0 if vec.dot(norm) >= 0.0 else -1.0
-        d_firmada = signo_n * dist
-        if d_firmada < 0.0022:
-            empuje = min(0.0085, 0.0026 - d_firmada)
-            dir_out = v.normal if v.normal.length > 1e-6 else norm
-            np = p + dir_out * (empuje * w)
-            if abs(p.x) < 1e-4:
+        # Proteger rostro/orejas Gate 3 (`z > 0.290`), pero permitir cuello/garganta (`z <= 0.290`, sterno/brachio)!
+        y_lim = -0.222 if p.z < 0.290 else -0.194
+        w_cab_g = _suave(y_lim, y_lim + 0.018, p.y)
+        w_pata_g = _suave(0.004, 0.010, p.z)
+        w_guard[vi] = w_cab_g * w_pata_g
+
+    pts_ecorche: list[Vector] = []
+    if objs_ecorche:
+        excluir_eco = ("craneo", "mandibula", "diente", "ojo", "oreja", "cartilago", "dedo", "garra")
+        for ob_e in objs_ecorche:
+            if ob_e is None or ob_e.type != "MESH":
+                continue
+            nom_e = ob_e.name.lower()
+            if any(k in nom_e for k in excluir_eco):
+                continue
+            mw_e = ob_e.matrix_world
+            for ve in ob_e.data.vertices:
+                pw = mw_e @ ve.co
+                if pw.z < 0.005 or (pw.y < -0.194 and pw.z > 0.242):
+                    continue
+                pts_ecorche.append(pw)
+
+    rays_par = (
+        Vector((0.831, 0.397, 0.389)).normalized(),
+        Vector((-0.831, 0.397, 0.389)).normalized(),
+        Vector((0.0, -0.517, 0.856)).normalized(),
+    )
+
+    def _esta_dentro(bvh_p: BVHTree, pw: Vector) -> bool:
+        votos_in = 0
+        for rd in rays_par:
+            sc = 0
+            orig = pw + rd * 1e-6
+            for _ in range(24):
+                hl, hn, _, _ = bvh_p.ray_cast(orig, rd)
+                if hl is None or hn is None:
+                    break
+                sc += 1 if rd.dot(hn) > 0.0 else -1
+                orig = hl + rd * 1e-5
+            if sc > 0:
+                votos_in += 1
+        return votos_in >= 2
+
+    co_pre_step3 = [v.co.copy() for v in mesh.vertices]
+    clearance = 0.0056
+    for _pasada in range(4):
+        mesh.update()
+        v_cos = [v.co.copy() for v in mesh.vertices]
+        v_nrms = [v.normal.normalized() if v.normal.length > 1e-6 else Vector((1.0 if v.co.x >= 0 else -1.0, 0.0, 0.0)) for v in mesh.vertices]
+        polys = [tuple(poly.vertices) for poly in mesh.polygons]
+        bvh_piel = BVHTree.FromPolygons(v_cos, polys)
+
+        empujes = [0.0] * n_v
+        for pw in pts_ecorche:
+            loc, fnrm, fidx, dist = bvh_piel.find_nearest(pw, 0.028)
+            if loc is None or fnrm is None or fidx is None:
+                continue
+            d_out = (pw - loc).dot(fnrm)
+            if d_out <= -clearance:
+                continue
+            if d_out > 0.0 and _esta_dentro(bvh_piel, pw):
+                continue
+            req = min(0.018, d_out + clearance)
+            for vi in polys[fidx]:
+                # Si el músculo está REALMENTE fuera (d_out > 0) siempre cubrirlo (pectoralis/gluteus/trapezius);
+                # si ya está adentro (d_out <= 0), exigir alineación normal para jamás inflar axila/ingle lateralmente!
+                if d_out <= 0.0 and (pw - v_cos[vi]).dot(v_nrms[vi]) <= -clearance * 1.25:
+                    continue
+                val = req * w_guard[vi]
+                if val > empujes[vi]:
+                    empujes[vi] = val
+
+        # Difusión local suave (2 pasadas, nunca flood-fill expansivo de 4 anillos!)
+        for _ in range(2):
+            nuevos_e = list(empujes)
+            for vi in range(n_v):
+                if w_guard[vi] < 0.02 or not vecinos_p[vi]:
+                    continue
+                m_nb = sum(empujes[nb] for nb in vecinos_p[vi]) / len(vecinos_p[vi])
+                nuevos_e[vi] = max(empujes[vi], 0.55 * empujes[vi] + 0.45 * m_nb) * w_guard[vi]
+            empujes = nuevos_e
+
+        max_e = 0.0
+        for v in mesh.vertices:
+            vi = v.index
+            if empujes[vi] > 1e-5:
+                ns = v_nrms[vi].copy()
+                if vecinos_p[vi]:
+                    for nb in vecinos_p[vi]:
+                        ns += v_nrms[nb] * 0.35
+                    if ns.length > 1e-6:
+                        ns.normalize()
+                np = v.co + ns * empujes[vi]
+                if abs(v.co.x) < 1e-4:
+                    np.x = 0.0
+                max_e = max(max_e, (np - v.co).length)
+                v.co = np
+        if max_e < 0.0004:
+            break
+
+    # Paso 3B: Suavizado Taubin ligero (2 pasadas) focalizado en la transición tronco-extremidad (0 encogimiento en lomo/cuello!)
+    bm_s = bmesh.new()
+    bm_s.from_mesh(mesh)
+    for _ in range(2):
+        tmp = {}
+        for v in bm_s.verts:
+            wg = w_guard[v.index]
+            if wg < 0.08 or not v.link_edges or v.co.z < 0.085 or v.co.z > 0.215 or v.co.y < -0.145:
+                continue
+            prom = sum((e.other_vert(v).co for e in v.link_edges), Vector()) / len(v.link_edges)
+            np = v.co.lerp(prom, 0.28 * wg)
+            if abs(v.co.x) < 1e-4:
                 np.x = 0.0
+            tmp[v] = np
+        for v, np in tmp.items():
             v.co = np
+        tmp2 = {}
+        for v in bm_s.verts:
+            wg = w_guard[v.index]
+            if wg < 0.08 or not v.link_edges or v.co.z < 0.085 or v.co.z > 0.215 or v.co.y < -0.145:
+                continue
+            prom = sum((e.other_vert(v).co for e in v.link_edges), Vector()) / len(v.link_edges)
+            np = v.co + (v.co - prom) * (0.18 * wg)
+            if abs(v.co.x) < 1e-4:
+                np.x = 0.0
+            tmp2[v] = np
+        for v, np in tmp2.items():
+            v.co = np
+    bmesh.ops.recalc_face_normals(bm_s, faces=bm_s.faces)
+    bm_s.to_mesh(mesh)
+    bm_s.free()
+
+    # Paso 4: Relajación PURAMENTE TANGENCIAL + salvaguarda de longitud mínima de arista (>= 1,4 mm)
+    # seguida de 2 pasadas finales de proyección inversa para que ningún vértice pierda su holgura!
+    for _ in range(10):
+        mesh.update()
+        cos_cur = [v.co.copy() for v in mesh.vertices]
+        nrms_cur = [v.normal.normalized() if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0)) for v in mesh.vertices]
+        desp = [Vector((0.0, 0.0, 0.0)) for _ in range(n_v)]
+        for v in mesh.vertices:
+            vi = v.index
+            wg = w_guard[vi]
+            if wg < 0.05 or not vecinos_p[vi]:
+                continue
+            prom = sum((cos_cur[nb] for nb in vecinos_p[vi]), Vector()) / len(vecinos_p[vi])
+            delta = prom - cos_cur[vi]
+            nrm = nrms_cur[vi]
+            tang = delta - nrm * delta.dot(nrm)
+            desp[vi] += tang * (0.48 * wg)
+        for e in mesh.edges:
+            a_e, b_e = e.vertices
+            wg_e = min(w_guard[a_e], w_guard[b_e])
+            if wg_e < 0.15 or cos_cur[a_e].z < 0.025 or cos_cur[a_e].y > 0.28:
+                continue
+            dv = cos_cur[b_e] - cos_cur[a_e]
+            ln = dv.length
+            if 1e-6 < ln < 0.0014:
+                d_dir = dv / ln
+                need = (0.0014 - ln) * 0.35 * wg_e
+                na, nb = nrms_cur[a_e], nrms_cur[b_e]
+                ta = d_dir - na * d_dir.dot(na)
+                tb = d_dir - nb * d_dir.dot(nb)
+                desp[a_e] -= ta * need
+                desp[b_e] += tb * need
+        for v in mesh.vertices:
+            vi = v.index
+            if desp[vi].length_squared > 1e-12:
+                np = cos_cur[vi] + desp[vi]
+                if abs(cos_cur[vi].x) < 1e-4:
+                    np.x = 0.0
+                v.co = np
+
+    # Re-asegurar holgura exacta >= 5,8 mm tras la relajación tangencial (0 músculos fuera en reposo!)
+    for _pasada_fin in range(2):
+        mesh.update()
+        v_cos = [v.co.copy() for v in mesh.vertices]
+        v_nrms = [v.normal.normalized() if v.normal.length > 1e-6 else Vector((1.0 if v.co.x >= 0 else -1.0, 0.0, 0.0)) for v in mesh.vertices]
+        polys = [tuple(poly.vertices) for poly in mesh.polygons]
+        bvh_piel = BVHTree.FromPolygons(v_cos, polys)
+        empujes = [0.0] * n_v
+        for pw in pts_ecorche:
+            loc, fnrm, fidx, dist = bvh_piel.find_nearest(pw, 0.028)
+            if loc is None or fnrm is None or fidx is None:
+                continue
+            d_out = (pw - loc).dot(fnrm)
+            if d_out <= -0.0058:
+                continue
+            if d_out > 0.0 and _esta_dentro(bvh_piel, pw):
+                continue
+            req = min(0.016, d_out + 0.0058)
+            for vi in polys[fidx]:
+                if d_out <= 0.0 and (pw - v_cos[vi]).dot(v_nrms[vi]) <= -0.0072:
+                    continue
+                val = req * w_guard[vi]
+                if val > empujes[vi]:
+                    empujes[vi] = val
+        for _ in range(2):
+            nuevos_e = list(empujes)
+            for vi in range(n_v):
+                if w_guard[vi] < 0.02 or not vecinos_p[vi]:
+                    continue
+                m_nb = sum(empujes[nb] for nb in vecinos_p[vi]) / len(vecinos_p[vi])
+                nuevos_e[vi] = max(empujes[vi], 0.55 * empujes[vi] + 0.45 * m_nb) * w_guard[vi]
+            empujes = nuevos_e
+        for v in mesh.vertices:
+            vi = v.index
+            if empujes[vi] > 1e-5:
+                ns = v_nrms[vi].copy()
+                if vecinos_p[vi]:
+                    for nb in vecinos_p[vi]:
+                        ns += v_nrms[nb] * 0.35
+                    if ns.length > 1e-6:
+                        ns.normalize()
+                np = v.co + ns * empujes[vi]
+                if abs(v.co.x) < 1e-4:
+                    np.x = 0.0
+                v.co = np
+
+    # Salvaguarda final PURAMENTE tangencial contra aristas < 2,2 mm (0 pérdida de holgura radial!)
+    for _ in range(6):
+        mesh.update()
+        cos_cur = [v.co.copy() for v in mesh.vertices]
+        nrms_cur = [v.normal.normalized() if v.normal.length > 1e-6 else Vector((0.0, 0.0, 1.0)) for v in mesh.vertices]
+        desp = [Vector((0.0, 0.0, 0.0)) for _ in range(n_v)]
+        for e in mesh.edges:
+            a_e, b_e = e.vertices
+            wg_e = min(w_guard[a_e], w_guard[b_e])
+            if wg_e < 0.15 or cos_cur[a_e].z < 0.025 or cos_cur[a_e].y > 0.28:
+                continue
+            dv = cos_cur[b_e] - cos_cur[a_e]
+            ln = dv.length
+            if 1e-6 < ln < 0.0022:
+                d_dir = dv / ln
+                need = (0.0022 - ln) * 0.45 * wg_e
+                na, nb = nrms_cur[a_e], nrms_cur[b_e]
+                ta = d_dir - na * d_dir.dot(na)
+                tb = d_dir - nb * d_dir.dot(nb)
+                desp[a_e] -= ta * need
+                desp[b_e] += tb * need
+        for v in mesh.vertices:
+            vi = v.index
+            if desp[vi].length_squared > 1e-12:
+                np = cos_cur[vi] + desp[vi]
+                if abs(cos_cur[vi].x) < 1e-4:
+                    np.x = 0.0
+                v.co = np
 
     bm2 = bmesh.new()
     bm2.from_mesh(mesh)
-    tmp3 = {}
-    for v in bm2.verts:
-        w = pesos_wrap[v.index]
-        if w < 0.05 or not v.link_edges:
-            continue
-        prom = sum((e.other_vert(v).co for e in v.link_edges), Vector()) / len(v.link_edges)
-        np = v.co.lerp(prom, 0.22 * w)
-        if abs(v.co.x) < 1e-4:
-            np.x = 0.0
-        tmp3[v] = np
-    for v, np in tmp3.items():
-        v.co = np
     bmesh.ops.recalc_face_normals(bm2, faces=bm2.faces)
     bm2.to_mesh(mesh)
     bm2.free()
@@ -1090,7 +1343,7 @@ def construir_piel_hero(coleccion_piel: bpy.types.Collection,
     C._asignar_materiales_cabeza(piel)
 
     # 5. Envoltura real de fascia post-Subsurf sobre `01_Esqueleto + 02_Musculos` + almohadillas + UVMap_Pelo
-    _envolver_sobre_ecorche(piel, bvh_tronco, bvh_todo)
+    _envolver_sobre_ecorche(piel, bvh_tronco, bvh_todo, objs_ecorche=objs_ecorche)
     _esculpir_almohadillas_3d(piel)
     _generar_uvmap_pelo(piel)
 

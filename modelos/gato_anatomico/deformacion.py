@@ -89,13 +89,13 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
         ("spine_thoracic_3", db["spine_thoracic_3"].head_local.copy(), db["spine_thoracic_3"].tail_local.copy(), 0.046),
         ("spine_thoracic_4", db["spine_thoracic_4"].head_local.copy(), db["spine_thoracic_4"].tail_local.copy(), 0.045),
         ("spine_thoracic_5", db["spine_thoracic_5"].head_local.copy(), db["spine_thoracic_5"].tail_local.copy(), 0.040),
-        ("neck_1",           db["neck_1"].head_local.copy(),           db["neck_1"].tail_local.copy(),           0.032),
-        ("neck_2",           db["neck_2"].head_local.copy(),           db["neck_2"].tail_local.copy(),           0.030),
-        ("neck_3",           db["neck_3"].head_local.copy(),           db["neck_3"].tail_local.copy(),           0.028),
-        ("neck_4",           db["neck_4"].head_local.copy(),           db["neck_4"].tail_local.copy(),           0.026),
+        ("neck_1",           db["neck_1"].head_local.copy(),           db["neck_1"].tail_local.copy(),           0.038),
+        ("neck_2",           db["neck_2"].head_local.copy(),           db["neck_2"].tail_local.copy(),           0.036),
+        ("neck_3",           db["neck_3"].head_local.copy(),           db["neck_3"].tail_local.copy(),           0.034),
+        ("neck_4",           db["neck_4"].head_local.copy(),           db["neck_4"].tail_local.copy(),           0.032),
     ]
     segs_cola = [
-        (f"tail_{i:02d}", db[f"tail_{i:02d}"].head_local.copy(), db[f"tail_{i:02d}"].tail_local.copy(), 0.030)
+        (f"tail_{i:02d}", db[f"tail_{i:02d}"].head_local.copy(), db[f"tail_{i:02d}"].tail_local.copy(), 0.024 if i == 1 else 0.016)
         for i in range(1, 13)
     ]
 
@@ -106,8 +106,8 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
             (f"scapula{suf}",    db[f"scapula{suf}"].head_local.copy(),    db[f"scapula{suf}"].tail_local.copy(),    0.030),
             (f"humerus{suf}",    db[f"humerus{suf}"].head_local.copy(),    db[f"humerus{suf}"].tail_local.copy(),    0.026),
             (f"forearm{suf}",    db[f"forearm{suf}"].head_local.copy(),    db[f"forearm{suf}"].tail_local.copy(),    0.020),
-            (f"carpus{suf}",     db[f"carpus{suf}"].head_local.copy(),     db[f"carpus{suf}"].tail_local.copy(),     0.016),
-            (f"paw_front{suf}",  db[f"paw_front{suf}"].head_local.copy(),  db[f"paw_front{suf}"].tail_local.copy(),  0.018),
+            (f"carpus{suf}",     db[f"carpus{suf}"].head_local.copy(),     db[f"carpus{suf}"].tail_local.copy(),     0.017),
+            (f"paw_front{suf}",  db[f"paw_front{suf}"].head_local.copy(),  db[f"paw_front{suf}"].tail_local.copy(),  0.012),
         ]
         segs_pata_tras[suf] = [
             (f"thigh{suf}",      db[f"thigh{suf}"].head_local.copy(),      db[f"thigh{suf}"].tail_local.copy(),      0.032),
@@ -180,14 +180,19 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
             if w_jaw > 1e-4:
                 pesos["jaw"] = w_jaw
             if w_neck > 1e-4:
-                f3 = _suave(0.272, 0.248, p.z)
+                f3 = _suave(0.264, 0.238, p.z) * _suave(-0.212, -0.198, p.y)
                 pesos["neck_4"] = w_neck * (1.0 - f3)
                 pesos["neck_3"] = w_neck * f3
 
             d_com = Vector((ax - 0.022, p.y - C.LABIO_COMISURA_Y, p.z - 0.276)).length
-            w_sm = max(w_neck * 0.75, 0.50 * math.exp(-0.5 * (d_com / 0.012) ** 2))
+            w_sm = max(w_neck * 0.88, 0.50 * math.exp(-0.5 * (d_com / 0.012) ** 2))
             if w_sm > 0.05:
                 vg_smooth.add([vi], min(1.0, w_sm), "REPLACE")
+            # Garganta y cuello lateral (`z < 0.290`, fuera de boca/rostro) reciben Skin_Slide sobre `sternocephalicus`/`brachiocephalicus`
+            if not es_boca and p.z < 0.290:
+                w_garg = _suave(-0.228, -0.206, p.y) * _suave(0.290, 0.272, p.z)
+                if w_garg > 0.02:
+                    vg_slide.add([vi], min(1.0, w_garg), "REPLACE")
 
         # --- REGIÓN B: CUERPO, COLA Y 4 EXTREMIDADES (100 % POR ATRIBUTOS TOPOLÓGICOS SUAVES!) ---
         else:
@@ -198,9 +203,9 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
                 w = math.exp(-0.5 * (d / sig) ** 2)
                 if w > 0.004:
                     w_axial[nom] = w
-            w_h_neck = _suave(-0.176, -0.194, p.y) * _suave(0.236, 0.264, p.z)
+            w_h_neck = _suave(-0.184, -0.206, p.y) * _suave(0.244, 0.272, p.z)
             if w_h_neck > 0.01:
-                w_axial["head"] = w_h_neck * 1.8
+                w_axial["head"] = w_h_neck * 1.4
             s_ax = sum(w_axial.values()) or 1.0
             for k in w_axial:
                 w_axial[k] /= s_ax
@@ -236,13 +241,13 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
                 * _suave(-0.170, -0.140, p.y)
             ) * 0.52
             f_hombro_lat = (
-                _suave(0.034, 0.014, d_hu)
-                * _suave(0.020, 0.036, ax)
-                * _suave(0.138, 0.168, p.z)
+                _suave(0.030, 0.012, d_hu)
+                * _suave(0.024, 0.040, ax)
+                * _suave(0.148, 0.178, p.z)
                 * _suave(0.215, 0.185, p.z)
-                * _suave(-0.062, -0.095, p.y)
-                * _suave(-0.168, -0.138, p.y)
-            ) * 0.58
+                * _suave(-0.088, -0.114, p.y)
+                * _suave(-0.168, -0.140, p.y)
+            ) * 0.42
             f_del_eff = min(1.0, max(f_del, f_escap_torax, f_hombro_lat))
 
             w_del: dict[str, float] = {}
@@ -270,20 +275,27 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
             f_tras = min(1.0, max(0.0, z_tras[vi]))
             d_th, _ = _dist_segmento(p, segs_pata_tras[suf][0][1], segs_pata_tras[suf][0][2])
             f_grupa_lat = (
-                _suave(0.038, 0.015, d_th)
-                * _suave(0.020, 0.036, ax)
-                * _suave(0.145, 0.180, p.z)
-                * _suave(0.245, 0.215, p.z)
-                * _suave(0.068, 0.095, p.y)
-                * _suave(0.175, 0.148, p.y)
-            ) * 0.55
+                _suave(0.054, 0.020, d_th)
+                * _suave(0.018, 0.034, ax)
+                * _suave(0.110, 0.145, p.z)
+                * _suave(0.248, 0.215, p.z)
+                * _suave(0.050, 0.080, p.y)
+                * _suave(0.180, 0.148, p.y)
+            ) * 0.92
             f_tras_eff = min(1.0, max(f_tras, f_grupa_lat))
             w_tras: dict[str, float] = {}
             if f_tras_eff > 0.01:
+                calc_pt = A.PATA_TRAS_L["calcaneus"] if suf == ".L" else A.espejo_x(A.PATA_TRAS_L["calcaneus"])
+                hk_pt = db[f"hock{suf}"].head_local.copy()
                 for idx_s, (nom, a, b, sig) in enumerate(segs_pata_tras[suf]):
                     if f_tras < 0.08 and idx_s > 0:
                         continue
                     d, _ = _dist_segmento(p, a, b)
+                    # El calcáneo (`H["calcaneus"] -> hock`) pertenece rígidamente a `hock` (jamás a `shin`!):
+                    # evita que calcáneo y tendón de Aquiles salgan de la piel al flexionar el corvejón 85°!
+                    if idx_s == 2:
+                        d_calc, _ = _dist_segmento(p, calc_pt, hk_pt)
+                        d = min(d, d_calc * 0.85)
                     w = math.exp(-0.5 * (d / sig) ** 2)
                     if w > 0.003:
                         w_tras[nom] = w
@@ -318,11 +330,13 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
                 if f_tras * val > 0.004:
                     pesos[k] = pesos.get(k, 0.0) + f_tras * val
 
-            # 6. Máscara `Skin_Slide_Mask` (1.0 sobre tronco, hombros/escápulas, muslos y pantorrillas)
+            # 6. Máscara `Skin_Slide_Mask` (1.0 sobre garganta/cuello, tronco, hombros, patas, muñecas/tobillos y tail_01..03;
+            #    0.0 en rostro Gate 3, almohadillas plantares y punta distal de cola!)
+            y_sl = -0.228 if p.z < 0.290 else -0.194
             w_sl = (
-                _suave(-0.182, -0.155, p.y)
-                * (1.0 - f_cola)
-                * _suave(0.032, 0.068, p.z)
+                _suave(y_sl, y_sl + 0.016, p.y)
+                * _suave(0.008, 0.018, p.z)
+                * _suave(0.325, 0.265, p.y)
             )
             if w_sl > 0.02:
                 vg_slide.add([vi], min(1.0, w_sl), "REPLACE")
@@ -334,15 +348,16 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
             w_trans = max(
                 min(1.0, f_del_eff * (1.0 - f_del_eff) * 4.0),
                 min(1.0, f_tras * (1.0 - f_tras) * 4.0),
-                min(1.0, f_cola * (1.0 - f_cola) * 4.0),
+                min(1.0, f_cola * (1.0 - f_cola) * 4.5),
+                _suave(0.165, 0.190, p.y) * _suave(0.235, 0.205, p.y),
             )
             w_art = max(
-                0.75 * math.exp(-0.5 * (d_el / 0.026) ** 2),
+                0.85 * math.exp(-0.5 * (d_el / 0.032) ** 2),
                 0.80 * math.exp(-0.5 * (d_kn / 0.032) ** 2),
-                0.50 * math.exp(-0.5 * (d_hk / 0.020) ** 2),
+                0.24 * math.exp(-0.5 * (d_hk / 0.018) ** 2),
                 0.88 * w_trans,
                 0.55 * _suave(0.05, 0.02, abs(p.y - 0.055)) * _suave(0.15, 0.23, p.z),
-                0.60 * _suave(-0.130, -0.178, p.y) * _suave(-0.205, -0.172, p.y),
+                0.88 * _suave(-0.125, -0.175, p.y) * _suave(-0.210, -0.172, p.y),
             )
             w_art *= _suave(0.022, 0.042, p.z)
             if w_art > 0.04:
@@ -358,7 +373,7 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
         vecinos[a].append(b)
         vecinos[b].append(a)
 
-    for _ in range(6):
+    for _ in range(3):
         nuevos = [dict(d) for d in pesos_todos]
         for vi in range(n_v):
             if es_cabeza[vi] or not vecinos[vi]:
@@ -366,7 +381,7 @@ def _asignar_pesos_cuerpo_completo(piel_obj: bpy.types.Object, arm_obj: bpy.type
             p = mesh.vertices[vi].co
             if p.z < 0.035:  # dedos/almohadillas se mantienen nítidos
                 continue
-            alpha = 0.45
+            alpha = 0.36
             comb: dict[str, float] = {k: val * (1.0 - alpha) for k, val in pesos_todos[vi].items()}
             inv_n = alpha / len(vecinos[vi])
             for nb in vecinos[vi]:
@@ -407,6 +422,23 @@ def _driver_rot_diff(arm_obj, destino_sk, hueso_a: str, hueso_b: str, expr: str)
     return fc
 
 
+def _driver_local_rot(arm_obj, destino_sk, hueso: str, canal: str, expr: str):
+    """Driver nativo `TRANSFORMS` en `LOCAL_SPACE` (0 ciclos, 100 % determinista y con signo exacto!)."""
+    fc = destino_sk.driver_add("value")
+    drv = fc.driver
+    drv.type = "SCRIPTED"
+    v = drv.variables.new()
+    v.name = "ang"
+    v.type = "TRANSFORMS"
+    t = v.targets[0]
+    t.id = arm_obj
+    t.bone_target = hueso
+    t.transform_type = canal
+    t.transform_space = "LOCAL_SPACE"
+    drv.expression = expr
+    return fc
+
+
 def _crear_psd_correctivos(piel_obj: bpy.types.Object, arm_obj: bpy.types.Object):
     """Agrega Shape Keys PSD corporales (pliegue muslo-abdomen, escápulas al acechar, codo)."""
     sks = piel_obj.data.shape_keys
@@ -423,25 +455,25 @@ def _crear_psd_correctivos(piel_obj: bpy.types.Object, arm_obj: bpy.types.Object
     P_L, H_L = A.PATA_DEL_L, A.PATA_TRAS_L
 
     for suf, signo, p_s in ((".L", 1, "L"), (".R", -1, "R")):
-        # 1. PSD_sit_groin: pliegue natural muslo-abdomen al sentarse o agazaparse (flexión de cadera!)
+        # 1. PSD_sit_groin: pliegue inguinal + acompañamiento real de cuádriceps/TFL proximal (`y=95, z=210`) en flexión!
         sk_groin = _nuevo_sk(f"PSD_sit_groin_{p_s}")
-        c_ingle = Vector((signo * 0.036, 0.095, 0.175))
-        c_muslo_ext = Vector((signo * 0.044, 0.125, 0.185))
+        c_ingle = Vector((signo * 0.036, 0.092, 0.172))
+        c_quad_prox = Vector((signo * 0.044, 0.094, 0.208))
         for i, p in enumerate(coords):
             if p.x * signo < 0.004:
                 continue
-            w_in = C._gauss(p, c_ingle, 0.020, 0.028, 0.022)
-            w_ex = C._gauss(p, c_muslo_ext, 0.018, 0.026, 0.026)
-            if w_in > 0.02 or w_ex > 0.02:
-                # Suaviza el pliegue inguinal hacia afuera-abajo evitando autopenetración con el abdomen
+            w_in = C._gauss(p, c_ingle, 0.022, 0.030, 0.026)
+            w_qp = C._gauss(p, c_quad_prox, 0.026, 0.036, 0.036)
+            if w_in > 0.02 or w_qp > 0.02:
                 sk_groin.data[i].co += Vector((
-                    signo * (0.0055 * w_in + 0.0045 * w_ex),
-                    -0.0030 * w_in,
-                    -0.0035 * w_in + 0.0020 * w_ex,
+                    signo * (0.0070 * w_in + 0.0222 * w_qp),
+                    -0.0055 * w_in - 0.0188 * w_qp,
+                    -0.0020 * w_in + 0.0058 * w_qp,
                 ))
-        # En reposo pelvis<->thigh tiene ~1.25 rad; al sentarse/agazaparse sube > 1.55 rad!
-        _driver_rot_diff(arm_obj, sk_groin, "pelvis", f"thigh{suf}",
-                         "min(1.0, max(0.0, (ang - 1.48) / 0.65))")
+        # Con roll normalizado de Gate 1-ROM: `thigh.L/.R` LOCAL_SPACE ROT_X < 0 en flexión
+        # (-25° sentado, -37° esfinge/enroscado, -16° acecho) y > 0 en extensión (+35° salto vuelo -> 0.0!)
+        _driver_local_rot(arm_obj, sk_groin, f"thigh{suf}", "ROT_X",
+                          "min(1.0, max(0.0, (-ang - 0.12) / 0.48))")
 
         # 2. PSD_scapula_protrude: omóplatos sobresaliendo suavemente sobre la cruz al acechar/cargar salto!
         sk_scap = _nuevo_sk(f"PSD_scapula_protrude_{p_s}")
@@ -475,19 +507,51 @@ def _crear_psd_correctivos(piel_obj: bpy.types.Object, arm_obj: bpy.types.Object
             w_el = C._gauss(p, c_ole, 0.014, 0.016, 0.016)
             if w_el > 0.02:
                 sk_el.data[i].co += Vector((signo * 0.0018 * w_el, 0.0032 * w_el, 0.0012 * w_el))
-        _driver_rot_diff(arm_obj, sk_el, f"humerus{suf}", f"forearm{suf}",
-                         "min(1.0, max(0.0, (ang - 1.35) / 0.90))")
+        _driver_local_rot(arm_obj, sk_el, f"forearm{suf}", "ROT_X",
+                          "min(1.0, max(0.0, (-ang - 0.25) / 1.15))")
 
 
 # ================================================================================================
-# 3. GEOMETRY NODES `Skin_Slide_Musculos` (DESLIZAMIENTO VIVO SOBRE `02_Musculos`)
+# 3. GEOMETRY NODES `Skin_Slide_Musculos` (ENVOLTURA VIVA SOBRE `01_Esqueleto` + `02_Musculos`)
 # ================================================================================================
-def _crear_nodetree_skin_slide(col_musculos: bpy.types.Collection) -> bpy.types.NodeTree:
+def _preparar_coleccion_slide_ecorche(col_musculos: bpy.types.Collection | None) -> bpy.types.Collection | None:
+    """Agrupa referencias vivas (sin duplicar mallas!) a `01_Esqueleto` (cuerpo/patas/cola) + `02_Musculos`."""
+    col_esq = bpy.data.collections.get("01_Esqueleto")
+    if col_esq is None and col_musculos is None:
+        return None
+    col_slide = bpy.data.collections.get("01C_Slide_Ecorche")
+    if col_slide is not None:
+        bpy.data.collections.remove(col_slide)
+    col_slide = bpy.data.collections.new("01C_Slide_Ecorche")
+    col_rig = bpy.data.collections.get("00_Rig")
+    if col_rig is not None:
+        col_rig.children.link(col_slide)
+    else:
+        bpy.context.scene.collection.children.link(col_slide)
+
+    excluir_esq = ("craneo", "mandibula", "diente", "ojo", "oreja", "cartilago", "dedo", "garra")
+    if col_esq is not None:
+        for obj in col_esq.objects:
+            if obj.type != "MESH":
+                continue
+            nom = obj.name.lower()
+            if any(k in nom for k in excluir_esq):
+                continue
+            col_slide.objects.link(obj)
+    if col_musculos is not None:
+        for obj in col_musculos.objects:
+            if obj.type == "MESH" and obj.name not in col_slide.objects:
+                col_slide.objects.link(obj)
+    return col_slide
+
+
+def _crear_nodetree_skin_slide(col_ecorche: bpy.types.Collection) -> bpy.types.NodeTree:
     """Construye el Geometry NodeTree determinista `Skin_Slide_Musculos` (Blender 5.0).
 
-    Lee la geometría deformada en tiempo real de `02_Musculos`, calcula la penetración/proximidad
-    firmada respecto a la piel, la filtra con `Skin_Slide_Mask`, la suaviza con `Blur Attribute`
-    (4 iteraciones) y desplaza la piel suavemente a lo largo de su normal.
+    Lee en vivo tanto `01_Esqueleto` como `02_Musculos` (`01C_Slide_Ecorche`) en 2 pasadas
+    *backface-only Raycast* (+ colchón de proximidad de fascia) suavizadas con
+    `max(raw_push, BlurAttribute(raw_push))` para mantener picos anti-protrusión a 0,0 mm
+    y generar un relieve fascial sedoso y orgánico (`0` ciclos de dependencia).
     """
     existente = bpy.data.node_groups.get("Skin_Slide_Musculos")
     if existente is not None:
@@ -500,84 +564,169 @@ def _crear_nodetree_skin_slide(col_musculos: bpy.types.Collection) -> bpy.types.
     n_in = ng.nodes.new("NodeGroupInput")
     n_out = ng.nodes.new("NodeGroupOutput")
 
-    # 1. Leer colección `02_Musculos` en espacio relativo del objeto piel y realizar instancias
     col_info = ng.nodes.new("GeometryNodeCollectionInfo")
     col_info.transform_space = "RELATIVE"
-    col_info.inputs["Collection"].default_value = col_musculos
+    col_info.inputs["Collection"].default_value = col_ecorche
     col_info.inputs["Separate Children"].default_value = False
     col_info.inputs["Reset Children"].default_value = False
 
     realize = ng.nodes.new("GeometryNodeRealizeInstances")
     ng.links.new(col_info.outputs["Instances"], realize.inputs["Geometry"])
 
-    # 2. Proximidad desde cada vértice de piel a las caras del Écorché muscular vivo
-    pos = ng.nodes.new("GeometryNodeInputPosition")
-    norm = ng.nodes.new("GeometryNodeInputNormal")
-
-    prox = ng.nodes.new("GeometryNodeProximity")
-    prox.target_element = "FACES"
-    ng.links.new(realize.outputs["Geometry"], prox.inputs["Geometry"])
-    ng.links.new(pos.outputs["Position"], prox.inputs["Sample Position"])
-
-    # 3. Proyección firmada: dot(Position - NearestPos, Normal)
-    #    Si < 0.0032 m (músculo empujando o muy cerca de la piel), empuja suavemente hacia afuera!
-    sub_v = ng.nodes.new("ShaderNodeVectorMath"); sub_v.operation = "SUBTRACT"
-    ng.links.new(pos.outputs["Position"], sub_v.inputs[0])
-    ng.links.new(prox.outputs["Position"], sub_v.inputs[1])
-
-    dot_n = ng.nodes.new("ShaderNodeVectorMath"); dot_n.operation = "DOT_PRODUCT"
-    ng.links.new(sub_v.outputs["Vector"], dot_n.inputs[0])
-    ng.links.new(norm.outputs["Normal"], dot_n.inputs[1])
-
-    # Mapa de empuje: de -0.008 m (penetración) -> +0.0024 m empuje suave; de +0.0020 m -> 0.0
-    map_push = ng.nodes.new("ShaderNodeMapRange")
-    map_push.clamp = True
-    map_push.interpolation_type = "SMOOTHSTEP"
-    map_push.inputs["From Min"].default_value = -0.0080
-    map_push.inputs["From Max"].default_value =  0.0020
-    map_push.inputs["To Min"].default_value   =  0.0024
-    map_push.inputs["To Max"].default_value   =  0.0000
-    ng.links.new(dot_n.outputs["Value"], map_push.inputs["Value"])
-
-    # Puerta de distancia: solo actúa si el músculo está realmente cerca (< 9 mm)
-    map_dist = ng.nodes.new("ShaderNodeMapRange")
-    map_dist.clamp = True
-    map_dist.interpolation_type = "SMOOTHSTEP"
-    map_dist.inputs["From Min"].default_value = 0.0090
-    map_dist.inputs["From Max"].default_value = 0.0028
-    map_dist.inputs["To Min"].default_value   = 0.0000
-    map_dist.inputs["To Max"].default_value   = 1.0000
-    ng.links.new(prox.outputs["Distance"], map_dist.inputs["Value"])
-
-    # Máscara anatómica `Skin_Slide_Mask` (0 en rostro, patas y cola; 1 en torso/hombros/muslos!)
     mask_attr = ng.nodes.new("GeometryNodeInputNamedAttribute")
     mask_attr.data_type = "FLOAT"
     mask_attr.inputs["Name"].default_value = "Skin_Slide_Mask"
 
-    mul1 = ng.nodes.new("ShaderNodeMath"); mul1.operation = "MULTIPLY"
-    ng.links.new(map_push.outputs["Result"], mul1.inputs[0])
-    ng.links.new(map_dist.outputs["Result"], mul1.inputs[1])
+    def _pasada_slide(geom_socket, max_in_ray: float, r_cush: float, clearance: float, blur_iters: int, max_push: float, blur_v_iters: int = 4, blur_v_wt: float = 0.80):
+        """Dual-Ray anti-globo sobre normales suavizadas `N_smooth = normalize(Blur(Normal))`:
 
-    mul2 = ng.nodes.new("ShaderNodeMath"); mul2.operation = "MULTIPLY"
-    ng.links.new(mul1.outputs["Value"], mul2.inputs[0])
-    ng.links.new(mask_attr.outputs["Attribute"], mul2.inputs[1])
+        - **Ray 1 (desde `Pos` hacia `+N_smooth`, longitud `max_in_ray`):**
+          Solo dispara si `Pos` está GENUINAMENTE DENTRO de un hueso/músculo (`dot(+N_smooth, HitNormal) > 0.20`).
+          Si `Pos` está frente a otra extremidad plegada (antebrazo-húmero en acecho, tibia-muslo en sentado),
+          choca primero contra la cara FRONTAL (`dot < 0`) y se detiene en `0.000 mm` -> CERO inflado de pliegues!
+        - **Ray 2 (micro-sonda `r_cush = 3.5 mm` hacia `-N_smooth`):**
+          Mantiene el colchón de dermis `clearance` para resistir `Subdivision`, siendo 3× más corta que
+          cualquier hueso/miembro para jamás cruzar al lado opuesto!
+        """
+        pos = ng.nodes.new("GeometryNodeInputPosition")
+        norm = ng.nodes.new("GeometryNodeInputNormal")
+        eco_g = realize.outputs["Geometry"]
 
-    # 4. Difuminar suavemente el campo de desplazamiento sobre la fascia (`Blur Attribute`, 8 pasos!)
-    blur = ng.nodes.new("GeometryNodeBlurAttribute")
-    blur.data_type = "FLOAT"
-    blur.inputs["Iterations"].default_value = 8
-    blur.inputs["Weight"].default_value = 0.90
-    ng.links.new(mul2.outputs["Value"], blur.inputs["Value"])
+        blur_n = ng.nodes.new("GeometryNodeBlurAttribute")
+        blur_n.data_type = "FLOAT_VECTOR"
+        blur_n.inputs["Iterations"].default_value = 4
+        blur_n.inputs["Weight"].default_value = 0.78
+        ng.links.new(norm.outputs["Normal"], blur_n.inputs["Value"])
 
-    # 5. Desplazar la piel a lo largo de su normal
-    scale_n = ng.nodes.new("ShaderNodeVectorMath"); scale_n.operation = "SCALE"
-    ng.links.new(norm.outputs["Normal"], scale_n.inputs[0])
-    ng.links.new(blur.outputs["Value"], scale_n.inputs["Scale"])
+        n_sm = ng.nodes.new("ShaderNodeVectorMath"); n_sm.operation = "NORMALIZE"
+        ng.links.new(blur_n.outputs["Value"], n_sm.inputs[0])
 
-    set_pos = ng.nodes.new("GeometryNodeSetPosition")
-    ng.links.new(n_in.outputs["Geometry"], set_pos.inputs["Geometry"])
-    ng.links.new(scale_n.outputs["Vector"], set_pos.inputs["Offset"])
-    ng.links.new(set_pos.outputs["Geometry"], n_out.inputs["Geometry"])
+        # --- RAY 1: desde Pos hacia +N_smooth (backface-only -> 0 globo en extremidades plegadas!) ---
+        rc1 = ng.nodes.new("GeometryNodeRaycast")
+        rc1.data_type = "FLOAT"
+        ng.links.new(eco_g, rc1.inputs["Target Geometry"])
+        ng.links.new(pos.outputs["Position"], rc1.inputs["Source Position"])
+        ng.links.new(n_sm.outputs["Vector"], rc1.inputs["Ray Direction"])
+        rc1.inputs["Ray Length"].default_value = max_in_ray
+
+        dot1 = ng.nodes.new("ShaderNodeVectorMath"); dot1.operation = "DOT_PRODUCT"
+        ng.links.new(n_sm.outputs["Vector"], dot1.inputs[0])
+        ng.links.new(rc1.outputs["Hit Normal"], dot1.inputs[1])
+
+        wh1 = ng.nodes.new("ShaderNodeMapRange")
+        wh1.clamp = True; wh1.interpolation_type = "SMOOTHSTEP"
+        wh1.inputs["From Min"].default_value = 0.18
+        wh1.inputs["From Max"].default_value = 0.55
+        wh1.inputs["To Min"].default_value = 0.0
+        wh1.inputs["To Max"].default_value = 1.0
+        ng.links.new(dot1.outputs["Value"], wh1.inputs["Value"])
+
+        add1 = ng.nodes.new("ShaderNodeMath"); add1.operation = "ADD"
+        ng.links.new(rc1.outputs["Hit Distance"], add1.inputs[0])
+        add1.inputs[1].default_value = clearance
+
+        m1a = ng.nodes.new("ShaderNodeMath"); m1a.operation = "MULTIPLY"
+        ng.links.new(rc1.outputs["Is Hit"], m1a.inputs[0])
+        ng.links.new(wh1.outputs["Result"], m1a.inputs[1])
+
+        push1 = ng.nodes.new("ShaderNodeMath"); push1.operation = "MULTIPLY"
+        ng.links.new(m1a.outputs["Value"], push1.inputs[0])
+        ng.links.new(add1.outputs["Value"], push1.inputs[1])
+
+        # --- RAY 2: micro-sonda desde Pos + N_smooth * r_cush hacia -N_smooth (colchón dermis <= 3.5 mm!) ---
+        off2 = ng.nodes.new("ShaderNodeVectorMath"); off2.operation = "SCALE"
+        ng.links.new(n_sm.outputs["Vector"], off2.inputs[0])
+        off2.inputs["Scale"].default_value = r_cush
+
+        src2 = ng.nodes.new("ShaderNodeVectorMath"); src2.operation = "ADD"
+        ng.links.new(pos.outputs["Position"], src2.inputs[0])
+        ng.links.new(off2.outputs["Vector"], src2.inputs[1])
+
+        neg2 = ng.nodes.new("ShaderNodeVectorMath"); neg2.operation = "SCALE"
+        ng.links.new(n_sm.outputs["Vector"], neg2.inputs[0])
+        neg2.inputs["Scale"].default_value = -1.0
+
+        rc2 = ng.nodes.new("GeometryNodeRaycast")
+        rc2.data_type = "FLOAT"
+        ng.links.new(eco_g, rc2.inputs["Target Geometry"])
+        ng.links.new(src2.outputs["Vector"], rc2.inputs["Source Position"])
+        ng.links.new(neg2.outputs["Vector"], rc2.inputs["Ray Direction"])
+        rc2.inputs["Ray Length"].default_value = r_cush + clearance
+
+        dot2 = ng.nodes.new("ShaderNodeVectorMath"); dot2.operation = "DOT_PRODUCT"
+        ng.links.new(n_sm.outputs["Vector"], dot2.inputs[0])
+        ng.links.new(rc2.outputs["Hit Normal"], dot2.inputs[1])
+
+        wh2 = ng.nodes.new("ShaderNodeMapRange")
+        wh2.clamp = True; wh2.interpolation_type = "SMOOTHSTEP"
+        wh2.inputs["From Min"].default_value = 0.25
+        wh2.inputs["From Max"].default_value = 0.65
+        wh2.inputs["To Min"].default_value = 0.0
+        wh2.inputs["To Max"].default_value = 1.0
+        ng.links.new(dot2.outputs["Value"], wh2.inputs["Value"])
+
+        sub2 = ng.nodes.new("ShaderNodeMath"); sub2.operation = "SUBTRACT"
+        sub2.inputs[0].default_value = r_cush + clearance
+        ng.links.new(rc2.outputs["Hit Distance"], sub2.inputs[1])
+
+        pos2 = ng.nodes.new("ShaderNodeMath"); pos2.operation = "MAXIMUM"
+        ng.links.new(sub2.outputs["Value"], pos2.inputs[0])
+        pos2.inputs[1].default_value = 0.0
+
+        m2a = ng.nodes.new("ShaderNodeMath"); m2a.operation = "MULTIPLY"
+        ng.links.new(rc2.outputs["Is Hit"], m2a.inputs[0])
+        ng.links.new(wh2.outputs["Result"], m2a.inputs[1])
+
+        push2 = ng.nodes.new("ShaderNodeMath"); push2.operation = "MULTIPLY"
+        ng.links.new(m2a.outputs["Value"], push2.inputs[0])
+        ng.links.new(pos2.outputs["Value"], push2.inputs[1])
+
+        # Combinar max(push1, push2), acotar, enmascarar y suavizar con domo conservador de picos
+        raw_v = ng.nodes.new("ShaderNodeMath"); raw_v.operation = "MAXIMUM"
+        ng.links.new(push1.outputs["Value"], raw_v.inputs[0])
+        ng.links.new(push2.outputs["Value"], raw_v.inputs[1])
+
+        raw_cap = ng.nodes.new("ShaderNodeMath"); raw_cap.operation = "MINIMUM"
+        ng.links.new(raw_v.outputs["Value"], raw_cap.inputs[0])
+        raw_cap.inputs[1].default_value = max_push
+
+        raw_m = ng.nodes.new("ShaderNodeMath"); raw_m.operation = "MULTIPLY"
+        ng.links.new(raw_cap.outputs["Value"], raw_m.inputs[0])
+        ng.links.new(mask_attr.outputs["Attribute"], raw_m.inputs[1])
+
+        blur_s = ng.nodes.new("GeometryNodeBlurAttribute")
+        blur_s.data_type = "FLOAT"
+        blur_s.inputs["Iterations"].default_value = blur_iters
+        blur_s.inputs["Weight"].default_value = 0.80
+        ng.links.new(raw_m.outputs["Value"], blur_s.inputs["Value"])
+
+        keep_pk = ng.nodes.new("ShaderNodeMath"); keep_pk.operation = "MAXIMUM"
+        ng.links.new(raw_m.outputs["Value"], keep_pk.inputs[0])
+        ng.links.new(blur_s.outputs["Value"], keep_pk.inputs[1])
+
+        # Vector 3D coherente + difusión vectorial suave (evita desgarrar aristas < 1 mm en rodilla/antebrazo!)
+        raw_vec = ng.nodes.new("ShaderNodeVectorMath"); raw_vec.operation = "SCALE"
+        ng.links.new(n_sm.outputs["Vector"], raw_vec.inputs[0])
+        ng.links.new(keep_pk.outputs["Value"], raw_vec.inputs["Scale"])
+
+        blur_v = ng.nodes.new("GeometryNodeBlurAttribute")
+        blur_v.data_type = "FLOAT_VECTOR"
+        blur_v.inputs["Iterations"].default_value = blur_v_iters
+        blur_v.inputs["Weight"].default_value = blur_v_wt
+        ng.links.new(raw_vec.outputs["Vector"], blur_v.inputs["Value"])
+
+        fin_v = ng.nodes.new("ShaderNodeVectorMath"); fin_v.operation = "SCALE"
+        ng.links.new(blur_v.outputs["Value"], fin_v.inputs[0])
+        ng.links.new(mask_attr.outputs["Attribute"], fin_v.inputs["Scale"])
+
+        set_p = ng.nodes.new("GeometryNodeSetPosition")
+        ng.links.new(geom_socket, set_p.inputs["Geometry"])
+        ng.links.new(fin_v.outputs["Vector"], set_p.inputs["Offset"])
+        return set_p.outputs["Geometry"]
+
+    g1 = _pasada_slide(n_in.outputs["Geometry"], max_in_ray=0.015, r_cush=0.0039, clearance=0.0062, blur_iters=4, max_push=0.0110, blur_v_iters=4, blur_v_wt=0.80)
+    g2 = _pasada_slide(g1, max_in_ray=0.012, r_cush=0.0035, clearance=0.0058, blur_iters=3, max_push=0.0080, blur_v_iters=3, blur_v_wt=0.75)
+    ng.links.new(g2, n_out.inputs["Geometry"])
     return ng
 
 
@@ -675,22 +824,23 @@ def conectar_deformacion_completa(arm_obj: bpy.types.Object,
         )
 
     # 5. Pila de modificadores de `Gato_Hero_Piel` en orden exacto VFX:
-    #    Armature (DQ) -> Skin_Slide_Musculos (GeoNodes) -> Corrective Smooth -> Subdivision (vivo)
+    #    Armature (DQ) -> CorrectiveSmooth (suaviza pliegues) -> Skin_Slide_Musculos (relieve vivo sobre hueso+músculo!) -> Subdivision
     piel_obj.parent = arm_obj
     mod_arm = piel_obj.modifiers.new("Armature", "ARMATURE")
     mod_arm.object = arm_obj
     mod_arm.use_deform_preserve_volume = True
 
-    if col_musculos is not None:
-        ng_slide = _crear_nodetree_skin_slide(col_musculos)
-        mod_gn = piel_obj.modifiers.new("Skin_Slide_Musculos", "NODES")
-        mod_gn.node_group = ng_slide
-
     mod_cs = piel_obj.modifiers.new("CorrectiveSmooth", "CORRECTIVE_SMOOTH")
     mod_cs.smooth_type = "LENGTH_WEIGHTED"
-    mod_cs.factor = 0.50
-    mod_cs.iterations = 4
+    mod_cs.factor = 0.56
+    mod_cs.iterations = 6
     mod_cs.vertex_group = "Corrective_Mask"
+
+    col_slide = _preparar_coleccion_slide_ecorche(col_musculos)
+    if col_slide is not None and len(col_slide.objects) > 0:
+        ng_slide = _crear_nodetree_skin_slide(col_slide)
+        mod_gn = piel_obj.modifiers.new("Skin_Slide_Musculos", "NODES")
+        mod_gn.node_group = ng_slide
 
     mod_subd = piel_obj.modifiers.new("Subdivision", "SUBSURF")
     mod_subd.levels = 1

@@ -1516,17 +1516,26 @@ def auditar_piel_y_deformacion(arm: bpy.types.Object | None,
                                 continue
                             # Punto por fuera de la normal de piel y con distancia > margen
                             if (pw - loc).dot(nrm) > 0.0 and dist * 1000.0 > margen_mm:
-                                # Confirmar que está realmente fuera (paridad par de raycast)
-                                ray_d = Vector((0.831, 0.397, 0.389)).normalized()
-                                hits = 0
-                                orig = pw + ray_d * 1e-5
-                                for _ in range(12):
-                                    hl, _, _, _ = bvh_piel.ray_cast(orig, ray_d)
-                                    if hl is None:
-                                        break
-                                    hits += 1
-                                    orig = hl + ray_d * 1e-4
-                                if hits % 2 == 0:
+                                # Confirmar que está realmente fuera usando voto mayoritario (2/3 rayos) del
+                                # número de enrollamiento firmado (Jordan-Brouwer): inmune a roce de aristas
+                                # y a pliegues solapados (enrollamiento +2 cuando muslo apoya en abdomen).
+                                votos_fuera = 0
+                                for ray_d in (
+                                    Vector((0.831, 0.397, 0.389)).normalized(),
+                                    Vector((-0.413, 0.781, 0.468)).normalized(),
+                                    Vector((0.291, -0.517, 0.805)).normalized(),
+                                ):
+                                    signed_cross = 0
+                                    orig = pw + ray_d * 1e-6
+                                    for _ in range(32):
+                                        hl, hn, _, _ = bvh_piel.ray_cast(orig, ray_d)
+                                        if hl is None or hn is None:
+                                            break
+                                        signed_cross += 1 if ray_d.dot(hn) > 0.0 else -1
+                                        orig = hl + ray_d * 1e-5
+                                    if signed_cross <= 0:
+                                        votos_fuera += 1
+                                if votos_fuera >= 2:
                                     n_out += 1
                                     d_mm = dist * 1000.0
                                     if d_mm > mx_out:
@@ -1983,3 +1992,188 @@ def generar_reel_rom_mp4(s: bpy.types.Scene,
     shutil.rmtree(frames_dir, ignore_errors=True)
     print(f"Reel ROM MP4 generado ({frame_idx} cuadros @ {fps} fps): {mp4_out}")
     return mp4_out
+
+
+# ================================================================================================
+# 6. AUDITORÍA CUANTITATIVA BLOQUEANTE DE GATE 5 (MECÁNICAS: FOOT SLIDING, PISO, CONTINUIDAD, DETERMINISMO)
+# ================================================================================================
+def auditar_mecanicas_gate5(arm: bpy.types.Object | None,
+                            piel: bpy.types.Object | None,
+                            n_pasos: int = 24) -> dict:
+    """Audita los umbrales bloqueantes de Gate 5 sobre las 4 mecánicas felinas de `mecanicas.py`:
+
+    - Deslizamiento de apoyo (*foot sliding*) `<= 3.0 mm` medido sobre huesos deformadores `paw_*` en mundo.
+    - Penetración bajo el suelo `z_min >= -2.0 mm` sobre la malla evaluada `Gato_Hero_Piel`.
+    - Continuidad articular `<= 20.0 deg/paso` (sin saltos ni *pole flips*) en las 4 mecánicas y transiciones.
+    - Determinismo puro (`--cuadro N`): salto directo vs secuencia `<= 0.01 mm`.
+    """
+    from . import mecanicas as MEC
+
+    if arm is None or piel is None:
+        return {"disponible": False}
+
+    # Mapa controlador IK -> hueso deformador real de la pata
+    ctrl_a_def = {
+        "ik_paw_front.L": "paw_front.L",
+        "ik_paw_front.R": "paw_front.R",
+        "ik_paw_back.L":  "paw_back.L",
+        "ik_paw_back.R":  "paw_back.R",
+    }
+    huesos_cont = [
+        "pelvis", "spine_lumbar_1", "spine_lumbar_2", "spine_lumbar_3", "spine_lumbar_4",
+        "spine_thoracic_1", "spine_thoracic_2", "spine_thoracic_3", "spine_thoracic_4", "spine_thoracic_5",
+        "neck_1", "neck_2", "neck_3", "neck_4", "head",
+        "scapula.L", "scapula.R", "humerus.L", "humerus.R", "forearm.L", "forearm.R", "carpus.L", "carpus.R",
+        "thigh.L", "thigh.R", "shin.L", "shin.R", "hock.L", "hock.R",
+    ] + [f"tail_{i:02d}" for i in range(1, 13)]
+    huesos_cont = [h for h in huesos_cont if h in arm.pose.bones]
+
+    max_slide_mm = 0.0
+    slide_worst = "0.00 mm"
+    min_z_mm = 999.0
+    z_worst = ""
+    max_ang_deg = 0.0
+    ang_worst = ""
+
+    def _rots_mundo() -> dict[str, Quaternion]:
+        mw = arm.matrix_world.to_3x3()
+        return {h: (mw @ arm.pose.bones[h].matrix.to_3x3()).to_quaternion().normalized() for h in huesos_cont}
+
+    def _min_z_piel_mm() -> float:
+        deps = bpy.context.evaluated_depsgraph_get()
+        ev = piel.evaluated_get(deps)
+        m = ev.to_mesh()
+        try:
+            mw = ev.matrix_world
+            return min((mw @ v.co).z for v in m.vertices) * 1000.0 if m.vertices else 0.0
+        finally:
+            ev.to_mesh_clear()
+
+    # 1-3. Evaluar cada mecánica del catálogo completo (16 mecánicas en 4 bloques) a 24 fps reales
+    catalogo = getattr(MEC, "MECANICAS_CATALOGO", None)
+    if catalogo is None:
+        catalogo = [(m_id, "base", tit, 1.0, fn) for (m_id, tit, fn) in MEC.MECANICAS_GATE5]
+
+    for nom_m, _blq, _, dur_seg, fn_m in catalogo:
+        pasos_m = max(n_pasos, int(round(dur_seg * 24.0)))
+        ancla_contacto: dict[str, Vector | None] = {c: None for c in ctrl_a_def}
+        rots_prev: dict[str, Quaternion] | None = None
+        m_slide = 0.0
+        m_zmin = 999.0
+        m_ang = 0.0
+        m_ang_w = ""
+
+        for k in range(pasos_m + 1):
+            u = k / pasos_m
+            info = fn_m(arm, u)
+            bpy.context.view_layer.update()
+            contactos = info.get("contactos", {})
+
+            # a) Foot sliding mundial acumulado por fase de contacto continua (sobre hueso deformador real!)
+            mw_a = arm.matrix_world
+            for ctrl_n, def_n in ctrl_a_def.items():
+                if contactos.get(ctrl_n, False):
+                    p_w = mw_a @ arm.pose.bones[def_n].head
+                    if ancla_contacto[ctrl_n] is None:
+                        ancla_contacto[ctrl_n] = p_w.copy()
+                    else:
+                        dx = p_w.x - ancla_contacto[ctrl_n].x
+                        dy = p_w.y - ancla_contacto[ctrl_n].y
+                        d_mm = math.hypot(dx, dy) * 1000.0
+                        if d_mm > m_slide:
+                            m_slide = d_mm
+                        if d_mm > max_slide_mm:
+                            max_slide_mm = d_mm
+                            slide_worst = f"{nom_m} u={u:.2f} {def_n}: {d_mm:.2f} mm"
+                else:
+                    ancla_contacto[ctrl_n] = None
+
+            # b) Penetración bajo el suelo (muestreamos todos los pasos con Subsurf activo)
+            zm = _min_z_piel_mm()
+            if zm < m_zmin:
+                m_zmin = zm
+            if zm < min_z_mm:
+                min_z_mm = zm
+                z_worst = f"{nom_m} u={u:.2f}: {zm:.2f} mm"
+
+            # c) Continuidad angular inter-cuadro (@ 24 fps)
+            rots_cur = _rots_mundo()
+            if rots_prev is not None:
+                for h in huesos_cont:
+                    dot_q = min(1.0, abs(rots_prev[h].dot(rots_cur[h])))
+                    ang = math.degrees(2.0 * math.acos(dot_q))
+                    if ang > m_ang:
+                        m_ang = ang
+                        m_ang_w = f"{h}@{u:.2f}"
+                    if ang > max_ang_deg:
+                        max_ang_deg = ang
+                        ang_worst = f"{nom_m} u={u:.2f} {h}: {ang:.2f}°"
+            rots_prev = rots_cur
+
+        print(f"  [Mec {nom_m:18s}] pasos={pasos_m:2d} | slide={m_slide:5.2f} mm | z_min={m_zmin:+6.2f} mm | max_ang={m_ang:5.2f}° ({m_ang_w})")
+
+    # Transición suave entre mecánicas: sentado (u=1.0) -> frotarse (u=0.0) en n_pasos (1,0 s @ 24 fps)
+    MEC.mecanica_sentarse(arm, 1.0)
+    snap_a = MEC.capturar_estado_rig(arm)
+    MEC.mecanica_frotarse(arm, 0.0)
+    snap_b = MEC.capturar_estado_rig(arm)
+    rots_prev = None
+    for k in range(n_pasos + 1):
+        u = k / n_pasos
+        MEC.interpolar_estado_rig(arm, snap_a, snap_b, u)
+        rots_cur = _rots_mundo()
+        if rots_prev is not None:
+            for h in huesos_cont:
+                dot_q = min(1.0, abs(rots_prev[h].dot(rots_cur[h])))
+                ang = math.degrees(2.0 * math.acos(dot_q))
+                if ang > max_ang_deg:
+                    max_ang_deg = ang
+                    ang_worst = f"trans_sentado_frotar u={u:.2f} {h}: {ang:.2f}°"
+        rots_prev = rots_cur
+
+    # 4. Determinismo puro (`--cuadro N`): salto directo vs secuencia en varias mecánicas
+    max_det_mm = 0.0
+    for nom_m, u_test, fn_m in (
+        ("caminar",        0.62, lambda a, u: MEC.mecanica_caminar(a, fase_ciclo=u * 2.0, stride=0.22)),
+        ("saltar",         0.58, lambda a, u: MEC.mecanica_saltar(a, t=u, distancia=0.82, altura=0.34)),
+        ("meneo_ataque",   0.68, lambda a, u: MEC.mecanica_meneo_ataque(a, t=u)),
+        ("frotarse_suelo", 0.50, lambda a, u: MEC.mecanica_frotarse_suelo(a, t=u)),
+    ):
+        # Camino secuencial
+        for k in range(5):
+            fn_m(arm, u_test * (k / 4.0))
+        deps = bpy.context.evaluated_depsgraph_get()
+        ev1 = piel.evaluated_get(deps); m1 = ev1.to_mesh()
+        c1 = [ev1.matrix_world @ v.co for v in m1.vertices]
+        ev1.to_mesh_clear()
+
+        # Salto desde una pose extrema completamente distinta
+        P.pose_13_arco_defensivo(arm, [piel])
+        fn_m(arm, u_test)
+        deps = bpy.context.evaluated_depsgraph_get()
+        ev2 = piel.evaluated_get(deps); m2 = ev2.to_mesh()
+        c2 = [ev2.matrix_world @ v.co for v in m2.vertices]
+        ev2.to_mesh_clear()
+
+        for a_v, b_v in zip(c1, c2):
+            d_mm = (a_v - b_v).length * 1000.0
+            if d_mm > max_det_mm:
+                max_det_mm = d_mm
+
+    MEC.reiniciar_estado_completo(arm)
+
+    return {
+        "foot_sliding_apoyo": _check(
+            round(max_slide_mm, 3), "<= 3.0 mm", max_slide_mm <= 3.0, slide_worst,
+        ),
+        "penetracion_piso": _check(
+            round(min_z_mm, 2), ">= -2.0 mm", min_z_mm >= -2.0, z_worst,
+        ),
+        "continuidad_angular_mecanicas": _check(
+            round(max_ang_deg, 2), "<= 20.0 deg/paso", max_ang_deg <= 20.0, ang_worst,
+        ),
+        "determinismo_cuadro_directo": _check(
+            round(max_det_mm, 5), "<= 0.01 mm", max_det_mm <= 0.01,
+            f"desv_max={max_det_mm:.5f} mm",
+        ),
+    }

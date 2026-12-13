@@ -1,0 +1,212 @@
+{
+  "fase": 5,
+  "timestamp_utc": "2026-12-10T15:02:12+00:00",
+  "blender_version": "5.0.1",
+  "status": "PASS",
+  "resumen": {
+    "total_checks": 25,
+    "passed": 25,
+    "failed": 0,
+    "checks_fallados": []
+  },
+  "metricas": {
+    "ciclos_dependencia": {
+      "valor": 0,
+      "umbral": "== 0",
+      "pass": true,
+      "detalle": "0 ciclos en depsgraph verificado (fd1+fd2)"
+    },
+    "regresion_gate1_osea": {
+      "rigidez_osea": {
+        "valor": 5.4e-05,
+        "umbral": "< 1e-3",
+        "pass": true,
+        "detalle": "peor=10_acecho_agazapado/forearm_twist.L: 0.00005"
+      },
+      "limites_rotacion_existentes": {
+        "valor": 0,
+        "umbral": "== 0 faltantes",
+        "pass": true,
+        "detalle": "Todos presentes"
+      },
+      "cumplimiento_rom_poses": {
+        "valor": 0.0,
+        "umbral": "<= 3.0 deg",
+        "pass": true,
+        "detalle": "Todas dentro de A.ROM_ARTICULAR_DEG ± 3°"
+      },
+      "dislocacion_y_error_ik": {
+        "valor": {
+          "bisagra_mm": 0.0,
+          "esferica_mm": 0.0
+        },
+        "umbral": "<= 2.0 mm bisagra / <= 3.5 mm esferica",
+        "pass": true,
+        "detalle": "Sin dislocación ni error IK"
+      },
+      "estabilidad_pole_targets": {
+        "valor": 0.0,
+        "umbral": "<= 5.0 mm (rot +20 deg paw)",
+        "pass": true,
+        "detalle": "Pole targets desacoplados de rotación de pata"
+      },
+      "banda_deslizamiento_escapular": {
+        "valor": {
+          "overlap_caras": 0,
+          "min_dist_mm": 0.83,
+          "max_med_mm": 9.79
+        },
+        "umbral": "0 caras solape, min >= 0 mm, med <= 10 mm",
+        "pass": true,
+        "detalle": "Deslizamiento escapular en banda"
+      },
+      "seguimiento_rotula": {
+        "valor": 2.01,
+        "umbral": "<= 3.5 mm",
+        "pass": true,
+        "detalle": "peor=ROM_rodilla_t=1.0 (.L: 18.0 vs 20.0 mm)"
+      },
+      "continuidad_angular_rom": {
+        "valor": {
+          "rom_max_deg": 15.48,
+          "transicion_max_deg": 10.85
+        },
+        "umbral": "<= 20.0 deg/paso",
+        "pass": true,
+        "detalle": "ROM: ROM/hombro_escapula t=0.5 forearm.L: 15.5° | Trans: Trans/acecho->salto_vuelo t=0.52 hock.L: 10.9°"
+      },
+      "estabilidad_esternon": {
+        "valor": 0.0,
+        "umbral": "<= 3.0 mm",
+        "pass": true,
+        "detalle": "Continuidad esternal OK"
+      }
+    },
+    "regresion_gate2_muscular": {
+      "volumen_muscular_total": {
+        "valor": {
+          "min": 0.976,
+          "max": 1.0,
+          "n_islas": 58
+        },
+        "umbral": "[0.88x, 1.12x]",
+        "pass": true,
+        "detalle": "Rango total [0.976x, 1.000x] sobre 58 músculos"
+      },
+      "volumen_muscular_individual": {
+        "valor": {
+          "min": 0.803,
+          "max": 1.19,
+          "n_fuera": 0
+        },
+        "umbral": "[0.80x, 1.25x] por músculo",
+        "pass": true,
+        "detalle": "Todos en rango"
+      },
+      "caras_invertidas_musculos": {
+        "valor": 0,
+        "umbral": "== 0",
+        "pass": true,
+        "detalle": "0 inversiones volumétricas"
+      },
+      "deriva_anclaje_origen_insercion": {
+        "valor": 1.67,
+        "umbral": "<= 3.0 mm",
+        "pass": true,
+        "detalle": "peor=04_esfinge_pan/m_temporalis.R ins (1.7 mm)"
+      },
+      "anti_bowstringing": {
+        "valor": 6.72,
+        "umbral": "<= 8.0 mm",
+        "pass": true,
+        "detalle": "peor=08_estiramiento_delantero/m_triceps_long.L (14.5 vs 7.8 mm)"
+      },
+      "penetracion_musculo_hueso": {
+        "valor": {
+          "pct_verts": 0.12,
+          "prof_max_mm": 1.6
+        },
+        "umbral": "< 2.5% verts y <= 2.5 mm",
+        "pass": true,
+        "detalle": "10_acecho_agazapado: 0.09% verts, prof=1.60 mm"
+      }
+    },
+    "regresion_gate3_facial": {
+      "aislamiento_craneo_ead": {
+        "valor": 0.0,
+        "umbral": "< 0.01 mm",
+        "pass": true,
+        "detalle": "desv_max=0.000000 mm"
+      }
+    },
+    "regresion_gate4_piel": {
+      "topologia_y_piso": {
+        "valor": {
+          "no_manifold": 0,
+          "sueltos": 0,
+          "z_min_mm": 2.0
+        },
+        "umbral": "0 no_manifold, 0 sueltos, z_min >= -2.0 mm",
+        "pass": true,
+        "detalle": "13_arco_defensivo: 2.00 mm"
+      },
+      "estiramiento_y_compresion_aristas": {
+        "valor": {
+          "p01": 0.5,
+          "p99_normal": 1.812,
+          "p99_salto_vuelo": 1.564,
+          "max": 3.637
+        },
+        "umbral": "p01 >= 0.30x, p99 <= 1.85x (2.35x salto), max <= 4.0x",
+        "pass": true,
+        "detalle": "Todas en rango"
+      },
+      "protrusion_interna_sobre_piel": {
+        "valor": {
+          "esqueleto_verts_fuera": 0,
+          "musculos_pct_fuera": 0.07,
+          "musculos_max_mm": 1.27
+        },
+        "umbral": "0 esqueleto; < 0.5% y <= 1.5 mm musculos",
+        "pass": true,
+        "detalle": "esq: 0 | mus: 06_durmiendo_enroscado: 0.07% (8/10860), max 1.3 mm"
+      },
+      "eficacia_skin_slide_y_psd": {
+        "valor": {
+          "PSD_sit_groin_sentado": 0.669,
+          "PSD_sit_groin_salto_vuelo": 0.0,
+          "skin_slide_delta_p95_mm": 7.74
+        },
+        "umbral": "PSD > 0.3 sentado / == 0.0 salto; SkinSlide p95 in [0.8, 15.0] mm",
+        "pass": true,
+        "detalle": "PSD sentado=0.6689133644104004, salto=0.0; SkinSlide p95=7.74 mm"
+      }
+    },
+    "mecanicas_gate5": {
+      "foot_sliding_apoyo": {
+        "valor": 2.533,
+        "umbral": "<= 3.0 mm",
+        "pass": true,
+        "detalle": "zarpazo u=0.75 paw_back.R: 2.53 mm"
+      },
+      "penetracion_piso": {
+        "valor": -1.54,
+        "umbral": ">= -2.0 mm",
+        "pass": true,
+        "detalle": "estiramiento u=0.68: -1.54 mm"
+      },
+      "continuidad_angular_mecanicas": {
+        "valor": 19.68,
+        "umbral": "<= 20.0 deg/paso",
+        "pass": true,
+        "detalle": "meneo_ataque u=0.57 hock.R: 19.68°"
+      },
+      "determinismo_cuadro_directo": {
+        "valor": 0.0,
+        "umbral": "<= 0.01 mm",
+        "pass": true,
+        "detalle": "desv_max=0.00000 mm"
+      }
+    }
+  }
+}

@@ -641,8 +641,21 @@ def _construir_escapula(coleccion, mats, signo: int, suf: str,
     # Acromion saliente (hito palpable lateral del hombro)
     _esfera_elipsoide(bm, P["acromion"], 0.0028, 0.0032, 0.0026, mat_idx=0, subdiv=1)
 
-    # 3. Contorneado anatómico de la fosa subescapular: ningún vértice ni cara invade el elipsoide
-    #    torácico ni roza las costillas 2-5 en reposo (holgura limpia de ~3.2 mm en la cara medial).
+    # 3. Contorneado anatómico de la fosa subescapular conservando el espesor real de la hoja (>= 2.2 mm)
+    #    para que la cara medial jamás colapse ni invierta normales sobre la cara lateral/espina!
+    bm.verts.ensure_lookup_table()
+    # Registrar para cada vértice su desplazamiento lateral original respecto a la línea media de la hoja
+    p_sh = P["shoulder"]
+    v_eje_tot = P["scapula_dorsal"] - p_sh
+    l2_eje = max(v_eje_tot.length_squared, 1e-8)
+    espesor_lat: dict = {}
+    for v in bm.verts:
+        t_proj = min(1.0, max(0.0, (v.co - p_sh).dot(v_eje_tot) / l2_eje))
+        x_centro = p_sh.x + v_eje_tot.x * t_proj
+        # Verts mediales (hacia costillas) tienen offset 0; laterales preservan espesor real (>= 0.6 mm, sin colapsar!)
+        dx_lat = signo * (v.co.x - x_centro)
+        espesor_lat[v] = min(0.0008, max(0.0006, dx_lat)) if dx_lat > 0.0002 else 0.0
+
     c_el = A.TORAX_ELIPSOIDE["centro"]
     r_el = A.TORAX_ELIPSOIDE["radios"]
     rn_objetivo = 1.032
@@ -651,16 +664,14 @@ def _construir_escapula(coleccion, mats, signo: int, suf: str,
         dz_n = (v.co.z - c_el.z) / r_el.z
         dx_n = (v.co.x - c_el.x) / r_el.x
         rn2 = dx_n * dx_n + dy_n * dy_n + dz_n * dz_n
-        if rn2 < rn_objetivo * rn_objetivo:
+        if rn2 < (rn_objetivo + 0.06) ** 2:
             rem = rn_objetivo * rn_objetivo - dy_n * dy_n - dz_n * dz_n
             if rem > 0.0:
-                x_req = c_el.x + signo * r_el.x * math.sqrt(rem)
-                if signo > 0:
-                    v.co.x = max(v.co.x, x_req)
-                else:
-                    v.co.x = min(v.co.x, x_req)
+                x_req = abs(c_el.x + signo * r_el.x * math.sqrt(rem)) + espesor_lat[v]
+                if abs(v.co.x) < x_req:
+                    v.co.x = signo * x_req
 
-    # Refinamiento exacto contra la malla real de costillas (despega vértices y centros de cara)
+    # Refinamiento exacto contra la malla real de costillas preservando espesor lateral
     if bvh_costillas is not None:
         margen = 0.0034
         for _ in range(4):
@@ -668,8 +679,9 @@ def _construir_escapula(coleccion, mats, signo: int, suf: str,
                 loc, _, _, d = bvh_costillas.find_nearest(v.co)
                 if loc is None:
                     continue
-                if d < margen or (signo * (v.co.x - loc.x) < margen and abs(v.co.y - loc.y) < 0.010 and abs(v.co.z - loc.z) < 0.010):
-                    v.co.x = signo * max(abs(v.co.x), abs(loc.x) + margen)
+                m_v = margen + espesor_lat[v]
+                if d < m_v or (signo * (v.co.x - loc.x) < m_v and abs(v.co.y - loc.y) < 0.010 and abs(v.co.z - loc.z) < 0.010):
+                    v.co.x = signo * max(abs(v.co.x), abs(loc.x) + m_v)
 
     return _finalizar_objeto(bm, f"Hueso_Escapula{suf}", coleccion, mats)
 
